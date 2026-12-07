@@ -20,6 +20,16 @@ public enum NotchEvent: Equatable, Sendable {
     /// through `.timer(.start)`; this lets a script run a timer of a few seconds.
     case run(TimerDuration, Phase)
 
+    /// A chip in the open notch's top strip was clicked. The music page only while something plays.
+    case showPage(PanelPage)
+
+    /// What the media source says is playing now. Nil: nothing, anywhere.
+    case nowPlaying(NowPlaying?)
+    /// The Mac's output volume. Nil: the output device has no settable volume.
+    case outputVolume(OutputVolume?)
+    /// A transport button, the scrubber or the volume slider.
+    case media(MediaAction)
+
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
     /// itself; it exists to trigger the settle that follows every event.
@@ -39,10 +49,26 @@ public enum TimerAction: Equatable, Sendable {
     case start, pause, resume, reset
 }
 
+/// What the open notch shows below the top strip.
+public enum PanelPage: Equatable, Sendable {
+    case timer
+    case music
+}
+
+/// What the closed notch's wings show. `NotchState.wings` picks one by priority.
+public enum WingContent: Equatable, Sendable {
+    /// A finished timer the user has not opened.
+    case timerDone
+    /// A running or paused timer.
+    case timer
+    /// Music is playing, or was paused moments ago.
+    case music
+}
+
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
-/// `ringing`): there are no effect values and no callbacks out of the domain, so replaying an event
-/// or reconciling twice converges.
+/// `ringing`, `media.request`): there are no effect values and no callbacks out of the domain, so
+/// replaying an event or reconciling twice converges.
 public struct NotchState: Equatable, Sendable {
     public private(set) var countdown: Countdown
     public private(set) var entry: DurationEntry
@@ -55,6 +81,9 @@ public struct NotchState: Equatable, Sendable {
     public private(set) var lastFocus: FocusLength
     /// The last custom length started. Nil until one is typed.
     public private(set) var custom: TimerDuration?
+    public private(set) var media: Media
+    /// Chosen each time the notch opens: music if the wings showed music, otherwise the timer.
+    public private(set) var page: PanelPage
 
     public init(geometry: NotchGeometry, now: Instant) {
         countdown = .idle
@@ -64,12 +93,14 @@ public struct NotchState: Equatable, Sendable {
         selection = .focus(.fifty)
         lastFocus = .fifty
         custom = nil
+        media = Media()
+        page = .timer
     }
 
     /// Applies one event, then settles every time-based rule against `now`, in this order:
-    /// countdown (and the phase that follows a run that just finished), surface, then "opening the
-    /// notch acknowledges Done". Only the opening counts: a timer that finishes while the notch is
-    /// already open still pulses once it closes.
+    /// countdown (and the phase that follows a run that just finished), surface, media, then what
+    /// opening means. Opening picks the page and acknowledges Done; only the opening counts, so a
+    /// timer that finishes while the notch is already open still pulses once it closes.
     public mutating func reduce(_ event: NotchEvent, at now: Instant) {
         let wasOpen = surface.isOpen
         let before = countdown
@@ -111,6 +142,14 @@ public struct NotchState: Equatable, Sendable {
             selection = phase
             countdown.apply(.reset, at: now)
             countdown.apply(.start(d, phase), at: now)
+        case .showPage(let p):
+            if surface.isOpen, p != .music || media.nowPlaying != nil { page = p }
+        case .nowPlaying(let n):
+            media.report(n, at: now)
+        case .outputVolume(let v):
+            media.setOutputVolume(v)
+        case .media(let action):
+            media.perform(action, at: now)
         case .screensChanged(let g):
             geometry = g
         case .tick:
@@ -122,19 +161,36 @@ public struct NotchState: Equatable, Sendable {
             selection = f.phase.next(lastFocus: lastFocus)
         }
         surface.settle(at: now)
+        media.settle(at: now)
         // Custom with nothing typed is not a choice once typing ends.
         if selection == .custom, custom == nil, surface.mode != .editing { selection = .focus(lastFocus) }
-        if surface.isOpen, !wasOpen { countdown.acknowledge() }
+        if surface.isOpen, !wasOpen {
+            page = wings == .music ? .music : .timer
+            countdown.acknowledge()
+        }
+        if page == .music, media.nowPlaying == nil { page = .timer }
     }
 
     // MARK: Projections the shell reconciles
 
+    /// The one rule for what shares the closed notch, highest priority first. A timer the user
+    /// started, running or paused, beats music.
+    public var wings: WingContent? {
+        let byPriority: [WingContent?] = [
+            ringing.map { _ in .timerDone },
+            countdown.isActive ? .timer : nil,
+            media.isShowing ? .music : nil,
+        ]
+        return byPriority.lazy.compactMap { $0 }.first
+    }
+
     public var layout: NotchLayout {
         if surface.isOpen { return .expanded }
-        switch countdown {
-        case .idle: return .dormant
-        case .running, .paused: return .glance
-        case .finished(let f): return f.acknowledged ? .dormant : .alert
+        switch wings {
+        case nil: return .dormant
+        case .timerDone: return .alert
+        case .timer: return .glance
+        case .music: return .music
         }
     }
 
@@ -148,10 +204,17 @@ public struct NotchState: Equatable, Sendable {
         return p.x >= r.minX && p.x < r.maxX && p.y >= r.minY && p.y <= r.maxY
     }
 
-    /// The one wake-up the shell keeps armed: the earlier of the countdown's deadline and the
-    /// surface's grace deadline. When it fires, the shell sends `.tick`.
+    /// The one wake-up the shell keeps armed: the earliest of the countdown's deadline, the
+    /// surface's grace deadline, and music's linger, gap or command timeout. When it fires, the shell
+    /// sends `.tick`.
     public var nextDeadline: Instant? {
-        [countdown.deadline, surface.deadline].compactMap { $0 }.min()
+        [countdown.deadline, surface.deadline, media.deadline].compactMap { $0 }.min()
+    }
+
+    /// The pages the open notch offers, in the order of their chips: the timer always, music while
+    /// something plays.
+    public var pages: [PanelPage] {
+        [.timer] + (media.nowPlaying == nil ? [] : [.music])
     }
 
     /// The panel is key exactly while the user is typing a custom length.
