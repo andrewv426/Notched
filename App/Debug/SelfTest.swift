@@ -60,6 +60,9 @@ enum SelfTest {
             finish(log: log, passed: passed, failed: failed + 1, skipped: skipped, output: output)
         }
         let g = controller.state.geometry
+        let expandedSize = g.size(for: .expanded)
+        let expandedShare = expandedSize.width * expandedSize.height / (g.canvas.width * g.canvas.height)
+        let agentsShare = g.agentsPanel.width * g.agentsPanel.height / (g.canvas.width * g.canvas.height)
         // Where a real cursor rests when pushed up into the notch: the screen's top edge.
         let onNotch = CGPoint(x: g.notch.midX, y: g.screenFrame.maxY)
         let inPanel = CGPoint(x: g.notch.midX, y: g.activeRect(for: .expanded).minY + 20)
@@ -72,8 +75,8 @@ enum SelfTest {
 
         check(state.layout == .dormant, "launches closed and idle")
         check(panel.frame == g.canvas, "the panel's frame is the canvas \(g.canvas), got \(panel.frame)")
-        check(panel.frame.maxY == g.screenFrame.maxY && panel.frame.midX == g.notch.midX,
-              "the panel hangs from the top edge, centred on the notch")
+        check(panel.frame.maxY == g.screenFrame.maxY && state.activeRect == g.notch,
+              "the panel hangs from the top edge and the idle shape matches the notch")
         check(panel.isVisible && panel.level == .statusBar, "the panel is on screen above the menu bar")
         check(panel.styleMask.contains(.nonactivatingPanel) && !panel.isKeyWindow, "the panel is non-activating and not key")
         check(panel.ignoresMouseEvents, "closed with the pointer away, the panel lets clicks through")
@@ -96,8 +99,7 @@ enum SelfTest {
         check(!panel.isKeyWindow, "opening does not make the panel key")
         await pause(0.8)
         if let pixels = snapshot("02-expanded-idle") {
-            let black = pixels.share(of: (0, 0, 0))
-            check(black > 0.55, "the open panel is drawn: black covers \(percent(black)) of the canvas")
+            check(pixels.opaqueShare > expandedShare * 0.8, "the open panel is drawn")
         }
 
         controller.send(.pointerMoved(farAway, dragging: false))
@@ -200,6 +202,187 @@ enum SelfTest {
         check(state.layout == .dormant, "with the pointer still on the notch, it stays closed")
         controller.send(.pointerMoved(farAway, dragging: false))
 
+        // MARK: Agents
+
+        guard let inbox = controller.inbox, let me = AgentProcess.info(getpid()) else {
+            check(false, "the controller watches an agent inbox")
+            finish(log: log, passed: passed, failed: failed, skipped: skipped, output: output)
+        }
+        check(inbox.directory.path.hasPrefix(output.path), "the self-test reads its own agent inbox, not the user's")
+        check(state.agents.visible.isEmpty, "the test inbox starts empty")
+        func record(_ session: String, _ status: AgentStatus, project: String, tool: String? = "Bash",
+                    agent: AgentTool = .claude, host: String = "com.apple.Terminal", process: AgentProcess.Info? = me,
+                    promptPreview: String? = nil, detail: String? = nil, branch: String? = nil) {
+            let now = Date().timeIntervalSince1970
+            let cwd = output.appendingPathComponent("projects/\(project)", isDirectory: true)
+            if let branch {
+                let git = cwd.appendingPathComponent(".git", isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+                    try "ref: refs/heads/\(branch)\n".write(to: git.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+                } catch { return check(false, "write branch fixture: \(error.localizedDescription)") }
+            }
+            let r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
+                                toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
+                                pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail)
+            guard let name = AgentRecord.fileName(tool: agent, session: session),
+                  let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
+            do { try data.write(to: inbox.directory.appendingPathComponent(name), options: .atomic) } catch {
+                check(false, "write \(session): \(error.localizedDescription)")
+            }
+        }
+        func visible(_ session: String) -> AgentSession? { state.agents.visible.first { $0.id.session == session } }
+        func colour(_ status: AgentStatus) -> (UInt8, UInt8, UInt8) {
+            switch status {
+            case .working: (128, 189, 255)
+            case .permission, .question: (255, 166, 51)
+            case .done: (82, 219, 128)
+            case .failed: (255, 92, 92)
+            }
+        }
+
+        record("busy-2", .working, project: "Notched", tool: "apply_patch", agent: .codex, host: "com.t3tools.t3code",
+               detail: "Editing NotchView.swift", branch: "agent-status")
+        check(await waitFor { state.layout == .peek && state.wings == [.agentsBusy(count: 1)] },
+              "one working agent shows the activity counts")
+        await pause(0.8)
+        if let pixels = snapshot("08-agents-busy") {
+            let size = g.size(for: .peek)
+            let expected = (size.width * size.height) / (g.canvas.width * g.canvas.height)
+            let black = pixels.share(of: (0, 0, 0))
+            check(black > expected * 0.6 && black < expected * 1.1,
+                  "the busy wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
+            check(pixels.share(of: colour(.working), tolerance: 40) > 0.0002, "the busy wings show the working colour")
+        }
+
+        record("busy-1", .working, project: "flotion", detail: "Running the build")
+        record("ask", .permission, project: "checkout-api", detail: "npm run test:webhooks", branch: "stripe-retries")
+        check(await waitFor { state.layout == .callout }, "an agent that needs permission takes the wings")
+        if case .agentAttention(let top, let others) = state.wings.first {
+            check(top.id.session == "ask" && others == 0 && state.agents.toReview.count == 1,
+                  "the review count includes the waiting session")
+        } else {
+            check(false, "the wings show agent attention, got \(String(describing: state.wings))")
+        }
+        await pause(0.8)
+        if let pixels = snapshot("09-agent-attention") {
+            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0002, "the callout shows the needs-input colour")
+        }
+
+        controller.send(.pointerDown(onNotch))
+        check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
+        check(state.agents.attention.isEmpty, "opening the Agents page sees what it shows")
+        check(visible("busy-2")?.id.tool == .codex, "a Codex session is listed beside Claude Code's")
+        check(visible("busy-2")?.branch == "agent-status" && visible("ask")?.toolDetail == "npm run test:webhooks",
+              "agent rows carry the repository branch and current action")
+        check(state.agents.visible.map(\.id.session) == ["ask", "busy-1", "busy-2"] ||
+              state.agents.visible.map(\.id.session) == ["ask", "busy-2", "busy-1"],
+              "the list puts needs-input first, got \(state.agents.visible.map(\.id.session))")
+        await pause(0.8)
+        if let pixels = snapshot("10-agents-page") {
+            check(pixels.opaqueShare > agentsShare * 0.8, "the grouped Agents page is drawn")
+            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0003, "the needs-input row is tinted")
+        }
+        controller.send(.showPage(.timer))
+        check(state.page == .timer, "the Timer chip goes back to the timer")
+        controller.send(.showPage(.agents))
+        controller.send(.pointerDown(farAway))
+        check(state.layout == .peek && state.agents.tone == .permission,
+              "once seen, needs-input gives the wings back to the busy agents, tinted")
+
+        record("busy-1", .done, project: "flotion", tool: nil)
+        check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },
+              "a finished turn takes the wings until it is seen")
+        controller.send(.pointerDown(onNotch))
+        controller.send(.agentActivated(AgentSessionID(tool: .claude, session: "busy-1")))
+        check(!state.surface.isOpen, "clicking a row closes the notch")
+        check(controller.focuser.lastRequest?.session.session == "busy-1"
+              && controller.focuser.lastRequest?.host == "com.apple.Terminal",
+              "clicking a row asks once for the agent's app (a test run activates nothing)")
+        check(visible("busy-1") == nil, "the seen finished turn leaves when the notch closes")
+
+        guard let minute = TimerDuration(seconds: 60) else { return }
+        controller.send(.run(minute, .focus(.fifty)))
+        check(state.layout == .combined && state.wings == [.timer, .agentsBusy(count: 2)],
+              "the timer shares the wings with the agents")
+        await pause(0.8)
+        if let pixels = snapshot("11-timer-with-agents") {
+            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.00005, "the waiting agent is drawn beside the timer")
+        }
+        record("busy-2", .question, project: "arcx", tool: nil, agent: .codex, host: "com.t3tools.t3code")
+        check(await waitFor { state.layout == .combined && state.agents.attention.first?.status == .question },
+              "a new question appears alongside the running timer")
+        controller.send(.timer(.reset))
+
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["60"]
+        if (try? sleeper.run()) != nil, let process = AgentProcess.info(sleeper.processIdentifier) {
+            record("doomed", .working, project: "doomed", process: process)
+            check(await waitFor { visible("doomed") != nil }, "an agent with a running process is listed")
+            sleeper.terminate()
+            check(await waitFor { visible("doomed") == nil }, "an agent whose process exits leaves at once")
+            check(!FileManager.default.fileExists(atPath: inbox.directory.appendingPathComponent("claude-doomed.json").path),
+                  "and its file is collected")
+        } else {
+            check(false, "start /bin/sleep as a stand-in agent")
+        }
+
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/notched-agent")
+        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
+            let p = Process()
+            p.executableURL = helper
+            p.arguments = ["hook", agent.rawValue] + (event.map { [$0] } ?? [])
+            p.environment = [AgentInboxPath.environmentKey: inbox.directory.path]
+            let input = Pipe(), out = Pipe()
+            p.standardInput = input
+            p.standardOutput = out
+            let started = Date()
+            guard (try? p.run()) != nil else { return nil }
+            input.fileHandleForWriting.write(Data(json.utf8))
+            try? input.fileHandleForWriting.close()
+            p.waitUntilExit()
+            return (p.terminationStatus, out.fileHandleForReading.readDataToEndOfFile(), Date().timeIntervalSince(started))
+        }
+        let prompt = hook(#"{"session_id":"helper-e2e","cwd":"/tmp/helper-project","hook_event_name":"UserPromptSubmit"}"#)
+        check(prompt?.status == 0 && prompt?.stdout.isEmpty == true, "the built helper exits 0 and prints nothing")
+        check(await waitFor { visible("helper-e2e")?.status == .working }, "the helper's prompt event lists the agent as working")
+        _ = hook(#"{"session_id":"helper-e2e","hook_event_name":"Stop"}"#)
+        check(await waitFor { visible("helper-e2e")?.status == .done && visible("helper-e2e")?.project == "helper-project" },
+              "the helper's Stop event shows the turn as done")
+        let junk = hook("not json")
+        check(junk?.status == 0 && junk?.stdout.isEmpty == true, "a malformed payload still exits 0 silently")
+
+        let codex = hook(#"{"session_id":"helper-codex","cwd":"/tmp/codex-project","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#, .codex)
+        check(codex?.status == 0 && codex?.stdout == Data("{}".utf8), "for Codex the helper replies {} so the hook decides nothing")
+        check(await waitFor { visible("helper-codex")?.status == .permission && visible("helper-codex")?.id.tool == .codex },
+              "a Codex permission request lists the session as asking")
+        _ = hook(#"{"conversation_id":"helper-cursor","hook_event_name":"beforeSubmitPrompt","workspace_roots":["/tmp/cursor-project"]}"#, .cursor)
+        _ = hook(#"{"conversation_id":"helper-cursor","hook_event_name":"stop","status":"error","workspace_roots":["/tmp/cursor-project"]}"#, .cursor)
+        check(await waitFor { visible("helper-cursor")?.status == .failed && visible("helper-cursor")?.project == "cursor-project" },
+              "a Cursor stop with status error shows the turn as failed")
+        let agy = hook(#"{"conversationId":"helper-agy","cwd":"/tmp/agy-project","toolCall":{"name":"run_command"}}"#,
+                       .antigravity, event: "PostToolUse")
+        check(agy?.status == 0 && agy?.stdout == Data("{}".utf8), "for Antigravity the helper replies {}")
+        check(await waitFor { visible("helper-agy")?.status == .working && visible("helper-agy")?.toolName == "run_command" },
+              "an Antigravity tool call, named on the command line, lists the session as working")
+        var timings: [Double] = []
+        for _ in 0..<30 {
+            if let run = hook(#"{"session_id":"helper-perf","hook_event_name":"PostToolUse","tool_name":"Read"}"#) {
+                timings.append(run.seconds)
+            }
+        }
+        let median = timings.sorted()[timings.count / 2] * 1000
+        log.append(String(format: "PERF helper hook median %.1f ms over %d runs", median, timings.count))
+        // About 5 ms on the host and 16 ms in the VM, spawn and pipes included. The guard catches a hook that
+        // blocks (on Notched, a lock, the network), not a slow spawn.
+        check(timings.count == 30 && median < 50, "a hook costs the agent under 50 ms (median \(Int(median)) ms)")
+
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
+            try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
+        }
+        check(await waitFor { state.agents.visible.isEmpty && state.layout == .dormant }, "an emptied inbox leaves the notch bare")
+
         // MARK: Music (synthetic now-playing events; no player is read or controlled)
 
         guard let media = controller.media else {
@@ -235,7 +418,7 @@ enum SelfTest {
         check(state.layout == .expanded && state.page == .music, "clicking the music wings opens the music page")
         await pause(0.8)
         if let pixels = snapshot("13-music-page") {
-            check(pixels.share(of: (0, 0, 0)) > 0.45, "the music page is drawn")
+            check(pixels.opaqueShare > expandedShare * 0.8, "the music page is drawn")
             check(pixels.share(of: artColour, tolerance: 30) > 0.002, "the page shows the artwork")
             check(pixels.share(of: (255, 255, 255), tolerance: 40) > 0.003, "the page shows the title and the play button")
         }
@@ -259,10 +442,57 @@ enum SelfTest {
         controller.send(.pointerDown(farAway))
 
         controller.send(.nowPlaying(song("Second Song")))
-        controller.send(.run(FocusLength.fifty.duration, .focus(.fifty)))
-        check(state.layout == .glance, "a running timer takes the wings from music")
+        controller.send(.run(minute, .focus(.fifty)))
+        record("music-agent", .working, project: "Notched", agent: .codex,
+               promptPreview: "Give each activity its own section in the notch")
+        record("music-done", .done, project: "marketing-site", agent: .cursor, promptPreview: "Refresh the landing page")
+        check(await waitFor {
+            state.layout == .combined && state.activityPages == [.timer, .agents] && state.media.isShowing &&
+            visible("music-agent")?.status == .working && state.agents.toReview.map(\.status) == [.done]
+        }, "the timer and agents have the wings while music keeps playing")
+        await pause(0.8)
+        if let pixels = snapshot("16-all-activities") {
+            check(pixels.share(of: artColour, tolerance: 30) == 0 &&
+                  pixels.share(of: colour(.working), tolerance: 40) > 0.0001 &&
+                  pixels.share(of: (255, 107, 87), tolerance: 40) > 0.0001,
+                  "the shared wings draw agent activity and timer progress with artwork hidden")
+        }
+        let activityPages: [PanelPage] = [.timer, .agents]
+        let sections = g.activitySections(for: activityPages)
+        check(sections.map(\.page) == activityPages, "the timer and agent counts occupy opposite wings")
+        check(sections.map { $0.rect.width } == [72, 72] &&
+              sections.allSatisfy { $0.rect.minY == g.notch.minY && $0.rect.height == g.notch.height } &&
+              sections[0].rect.maxX == g.notch.minX && sections[1].rect.minX == g.notch.maxX &&
+              state.activeRect.midX == g.notch.midX,
+              "the compact strip extends 72 points on each side of the cutout")
+        if let longest = TimerDuration(seconds: TimerDuration.range.upperBound) {
+            controller.send(.timer(.reset))
+            controller.send(.run(longest, .custom))
+            await pause(0.45)
+            _ = snapshot("18-compact-long-timer")
+        }
+        controller.send(.pointerDown(CGPoint(x: sections[1].rect.midX, y: g.notch.minY - 1)))
+        check(!state.surface.isOpen, "a click below the inline strip passes through")
+        for (page, rect) in sections {
+            controller.send(.pointerDown(CGPoint(x: rect.midX, y: rect.midY)))
+            check(state.surface.isOpen && state.page == page, "clicking the \(page) section opens its page")
+            if page == .timer {
+                controller.send(.showPage(.music))
+                check(state.page == .music, "music is available in the expanded notch while its artwork is hidden")
+            } else if page == .agents {
+                await pause(0.45)
+                _ = snapshot("17-agents-completed")
+            }
+            controller.send(.pointerDown(farAway))
+        }
         controller.send(.timer(.reset))
-        check(state.layout == .music, "reset gives the wings back to music")
+        check(state.activityPages == [.agents, .music], "music returns to the wings when only music and agents are active")
+        await pause(0.45)
+        if let pixels = snapshot("19-music-with-agents") {
+            check(pixels.share(of: artColour, tolerance: 30) > 0.0003, "the album artwork returns with two activities")
+        }
+        try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("codex-music-agent.json"))
+        check(await waitFor { state.layout == .music }, "music stays visible when the agent leaves")
 
         controller.send(.nowPlaying(song("Live Radio", length: nil)))
         controller.send(.pointerDown(onNotch))
@@ -421,6 +651,12 @@ private struct Pixels {
             throw CocoaError(.fileWriteUnknown)
         }
         return data
+    }
+
+    var opaqueShare: Double {
+        var opaque = 0
+        for alpha in stride(from: 3, to: bytes.count, by: 4) where bytes[alpha] > 245 { opaque += 1 }
+        return Double(opaque) / Double(width * height)
     }
 
     /// The share of opaque pixels within `tolerance` of `colour`. Transparent pixels never match.

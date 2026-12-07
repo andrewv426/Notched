@@ -9,9 +9,14 @@ struct ShellOptions {
     /// Mouse monitors, screen-change and wake observers.
     var followsRealInput = true
     var mayTakeKeyFocus = true
+    /// Whether clicking an agent row may bring another app to the front.
+    var mayActivateApps = true
     /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
     /// run sends synthetic `.nowPlaying` events instead and never touches a player.
     var followsRealMedia = true
+    /// Where agent hooks write. A test run points it at its own directory.
+    var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
+                                              home: FileManager.default.homeDirectoryForCurrentUser)
 }
 
 /// The shell. Holds the one `NotchState`, turns every input into a `NotchEvent`, and after each
@@ -24,6 +29,7 @@ struct ShellOptions {
 ///   panel key presses while editing        → .key
 ///   didChangeScreenParameters              → .screensChanged
 ///   NSWorkspace.didWake, DeadlineAlarm     → .tick
+///   AgentInbox (files, agent exits, wake)  → .agents
 ///   AdapterSource (the adapter's stream)   → .nowPlaying
 ///   SystemVolume (CoreAudio listeners)     → .outputVolume
 ///   views                                  → everything else
@@ -33,6 +39,7 @@ struct ShellOptions {
 ///   capturesPointer  → panel.ignoresMouseEvents
 ///   wantsKeyFocus    → panel key status
 ///   nextDeadline     → alarm
+///   agents.focusRequest → Focuser
 ///   media.request    → MediaSink
 ///   layout           → SwiftUI, which observes `state` directly
 @MainActor
@@ -44,6 +51,8 @@ final class NotchController {
     @ObservationIgnored let options: ShellOptions
     @ObservationIgnored private(set) var panel: NotchPanel?
     @ObservationIgnored private let alarm = DeadlineAlarm()
+    @ObservationIgnored let focuser: Focuser
+    @ObservationIgnored private(set) var inbox: AgentInbox?
     @ObservationIgnored let artwork = ArtworkCache()
     @ObservationIgnored private(set) var media: MediaSink?
     @ObservationIgnored private var mediaSource: AdapterSource?
@@ -53,6 +62,7 @@ final class NotchController {
     init(geometry: NotchGeometry, options: ShellOptions = ShellOptions()) {
         state = NotchState(geometry: geometry, now: .now)
         self.options = options
+        focuser = Focuser(mayActivate: options.mayActivateApps)
     }
 
     /// Creates and shows the panel, installs monitors and observers, and reconciles once.
@@ -80,6 +90,9 @@ final class NotchController {
         media = MediaSink(source: source, volume: volume)
         mediaSource = source
         reconcile(from: nil)
+        let inbox = AgentInbox(directory: options.agentInbox) { [weak self] in self?.send(.agents($0)) }
+        self.inbox = inbox
+        inbox.start()
         source?.start()
         volume?.start()
     }
@@ -117,11 +130,12 @@ final class NotchController {
             panel.orderFrontRegardless()
         }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
+        focuser.reflect(state.agents.focusRequest)
         media?.reflect(state.media.request)
 
         // The shape changed under a cursor that may not have moved: Esc or Return can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.
-        if options.followsRealInput, let old, old.layout != state.layout {
+        if options.followsRealInput, let old, old.activeRect != state.activeRect {
             send(.pointerMoved(NSEvent.mouseLocation, dragging: NSEvent.pressedMouseButtons != 0))
         }
     }
@@ -164,7 +178,10 @@ final class NotchController {
         let workspace = NSWorkspace.shared.notificationCenter
         observers.append((workspace, workspace.addObserver(forName: NSWorkspace.didWakeNotification,
                                                            object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.send(.tick) }
+            MainActor.assumeIsolated {
+                self?.send(.tick)
+                self?.inbox?.scan()
+            }
         }))
     }
 }
