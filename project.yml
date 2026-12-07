@@ -25,6 +25,7 @@ targets:
     platform: macOS
     sources:
       - App
+      - Shared
       # Run by /usr/bin/perl with the framework below; see App/Media/AdapterSource.swift.
       - path: Vendor/MediaRemoteAdapter/bin/mediaremote-adapter.pl
         buildPhase: resources
@@ -36,6 +37,13 @@ targets:
         link: false
         embed: true
         codeSign: true
+      # The hook helper ships inside the app; Scripts/agent-hooks.sh copies it to a stable path.
+      - target: notched-agent
+        embed: true
+        codeSign: true
+        copy:
+          destination: wrapper
+          subpath: Contents/Helpers
     settings:
       base:
         # UNUserNotificationCenter needs a bundle identifier.
@@ -47,6 +55,19 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         INFOPLIST_KEY_NSPrincipalClass: NSApplication
         INFOPLIST_KEY_NSHumanReadableCopyright: ""
+  notched-agent:
+    type: tool
+    platform: macOS
+    sources:
+      - Agent
+      - Shared
+    dependencies:
+      - package: NotchedKit
+        product: NotchedCore
+    settings:
+      base:
+        PRODUCT_NAME: notched-agent
+        PRODUCT_BUNDLE_IDENTIFIER: app.notched.agent
   # ungive/mediaremote-adapter, vendored unchanged (Scripts/vendor-mediaremote-adapter.sh).
   MediaRemoteAdapter:
     type: framework

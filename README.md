@@ -6,6 +6,7 @@ A timer that lives in your MacBook's notch.
 - **Glance while it runs.** Closed, the notch grows thin wings: a progress ring on the left, the time left on the right.
 - **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: a dot pulses in the wings until you open the notch.
+- **Coding agents.** With the Claude Code hooks installed (below), the notch shows your agents. While they work and nothing else is showing, narrow wings show a spinner and a count. When one finishes or needs your input, the wings pulse with the project's name until you have seen it. Click the notch for the list, and click a row to bring that agent's app to the front. A running timer keeps its wings, and agents show as a dot on them.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows the artwork on the left and a moving waveform on the right. Click it for the music page: title, artist and the app it plays in, previous, play/pause and next, a bar to click or drag to seek, and a slider for the Mac's volume. A running or paused timer keeps the wings; music then sits behind the chips in the open notch's top strip. Paused music stays in the wings for 5 seconds.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
@@ -13,6 +14,20 @@ A timer that lives in your MacBook's notch.
 Right-click the open notch to stop playback or quit.
 
 Notched reads what is playing through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), vendored in `Vendor/MediaRemoteAdapter`. macOS 15.4 and later answer the private MediaRemote framework only for Apple's own programs, so the adapter runs inside `/usr/bin/perl`. Nothing asks for a permission. If a macOS update closes that path, music disappears from the notch and the timer works as before.
+
+## Show coding agents
+
+Notched learns what Claude Code is doing from its hooks. That covers the `claude` CLI in any terminal and Claude Code inside T3 Code. Install Notched first, then:
+
+```bash
+Scripts/agent-hooks.sh print       # show the hooks; changes nothing
+Scripts/agent-hooks.sh install     # copy the helper to ~/Library/Application Support/Notched/bin and add the hooks to ~/.claude/settings.json
+Scripts/agent-hooks.sh uninstall   # remove exactly those hooks and the helper
+```
+
+`install` saves a backup of `settings.json` before changing it, and running it twice changes nothing. Each hook runs `notched-agent`, which writes one small file per session to `~/Library/Application Support/Notched/agents` in about 5 ms and always exits 0, so a hook can never slow down or fail a turn, even when Notched is not running. Nothing is sent anywhere, and the agent's messages are not stored.
+
+A finished turn stays until you have seen it in the open notch, or for an hour. An agent whose process has exited while it was working leaves at once.
 
 ## Requirements
 
@@ -39,13 +54,16 @@ Every `./Scripts/verify.sh` run also builds a Release app, wraps it in `.build/N
 ```
 App/                        the macOS app
   Notch/                    controller, panel, views
+  Agents/                   the agent inbox watcher and the focuser
   Media/                    the now-playing source, the Mac's volume, artwork, the command sink
+Agent/                      notched-agent, the hook helper (embedded in Notched.app/Contents/Helpers)
+Shared/                     process-table lookups used by the app and the helper
   Debug/                    the in-app self-test (Debug builds only)
 Packages/NotchedKit/
-  Sources/NotchedCore/      every rule: countdown, phases, opening, typing, music, layout geometry
+  Sources/NotchedCore/      every rule: countdown, phases, opening, typing, agents, music, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
-Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, fixture-player/
+Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, fixture-player/
 docs/architecture.md        how the pieces fit, and why
 ```
 
@@ -53,7 +71,7 @@ docs/architecture.md        how the pieces fit, and why
 
 | Command | Runs |
 |---|---|
-| `./Scripts/verify.sh` | Package build, all tests, app build, disk image |
+| `./Scripts/verify.sh` | Package build, all tests, the hooks script test (temporary files only), app build, disk image |
 | `./Scripts/verify.sh --ui` | The above, plus the in-app self-test in the background |
 | `Scripts/vm-selftest.sh` | `verify.sh` inside the Tart VM, then the self-test in the foreground there, so the keyboard-focus checks run too, then the live media check: the real adapter against a fixture player, which must receive every playback command, and the VM's volume |
 

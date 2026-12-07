@@ -3,6 +3,7 @@ import Testing
 @testable import NotchedCore
 
 private let t0 = ContinuousClock.now
+private let wall0 = 1_800_000_000.0
 private let geometry = NotchGeometry(
     screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
     hardwareNotch: CGRect(x: 662, y: 950, width: 188, height: 32)
@@ -136,16 +137,18 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
     }
 
     @Test(arguments: [
-        (Timer.idle, Music.none, nil as WingContent?),
-        (.idle, .playing, .music),
-        (.idle, .pausedRecently, .music),
-        (.idle, .pausedLongAgo, nil),
-        (.running, .playing, .timer),
-        (.paused, .playing, .timer),
-        (.doneUnseen, .playing, .timerDone),
-        (.doneSeen, .playing, .music),
+        (Timer.idle, Music.none, Agents.none, nil as Expected?),
+        (.idle, .playing, .none, .music),
+        (.idle, .pausedRecently, .none, .music),
+        (.idle, .pausedLongAgo, .working, .agentsBusy),
+        (.idle, .playing, .working, .music),
+        (.idle, .playing, .attention, .agentAttention),
+        (.running, .playing, .none, .timer),
+        (.paused, .playing, .working, .timer),
+        (.doneUnseen, .playing, .none, .timerDone),
+        (.doneSeen, .playing, .none, .music),
     ])
-    func wingPriority(timer: Timer, music: Music, expected: WingContent?) {
+    func wingPriority(timer: Timer, music: Music, agents: Agents, expected: Expected?) {
         var s = launched()
         let minute = TimerDuration(seconds: 60)!, hour = TimerDuration(seconds: 3600)!
         switch timer {
@@ -174,11 +177,36 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
             s.reduce(.nowPlaying(track(playing: false)), at: secs(64))
             s.reduce(.tick, at: secs(70))
         }
-        #expect(s.wings == expected)
+        let wall = wall0 + 70
+        func agent(_ status: AgentStatus) -> AgentSession {
+            let r = AgentRecord(tool: .claude, session: "a", cwd: "/src/x", status: status, toolName: nil,
+                                since: wall, updated: wall, ended: false, pid: 1, pidStart: 1, host: nil)
+            return AgentSession(record: r, liveness: .alive, wallNow: wall, now: secs(70))
+        }
+        switch agents {
+        case .none: break
+        case .working: s.reduce(.agents([agent(.working)]), at: secs(70))
+        case .attention: s.reduce(.agents([agent(.question)]), at: secs(70))
+        }
+        #expect(s.wings.map(Expected.init) == expected)
+        #expect((s.agentBadge != nil) == ([.timer, .timerDone, .music].contains(expected) && agents == .working))
     }
 
     enum Timer: Sendable { case idle, running, paused, doneUnseen, doneSeen }
     enum Music: Sendable { case none, playing, pausedRecently, pausedLongAgo }
+    enum Agents: Sendable { case none, working, attention }
+    enum Expected: Sendable {
+        case timerDone, agentAttention, timer, music, agentsBusy
+        init(_ w: WingContent) {
+            switch w {
+            case .timerDone: self = .timerDone
+            case .agentAttention: self = .agentAttention
+            case .timer: self = .timer
+            case .music: self = .music
+            case .agentsBusy: self = .agentsBusy
+            }
+        }
+    }
 }
 
 @Suite struct MediaCommands {
