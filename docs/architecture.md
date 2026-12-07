@@ -4,6 +4,8 @@
 
 A notch timer has two parts that each look simple. One is a countdown. The other is a window that sits over the menu bar without blocking it, opens on a click, closes when the pointer leaves, and stays open while the user types. The hard parts come from time and from inputs arriving from many places: closing waits out a grace period so an overshoot does not collapse it; Pomodoro phases must advance exactly once when a run ends; the deadline has to survive sleep and a stalled main thread; a Pause click can race the completion alarm; pointer input comes from two `NSEvent` monitors, key status from the panel, and screen changes and wake from notifications. If each source owns a `Timer` and a flag, the rules end up spread across callbacks nobody can test.
 
+The notch also shows what music is playing and controls it. The player is another app, and since macOS 15.4 the private MediaRemote framework answers only Apple's own binaries, so reading it takes a helper process. Commands can silently fail, and the player's reports arrive late and repeat.
+
 Constraints: Swift 6 strict concurrency; an agent app (`LSUIElement`); the notch rect comes from `NSScreen.safeAreaInsets` and the auxiliary top areas, with a fallback for screens without one; the panel must not take menu-bar clicks while closed; and the deployment target is macOS 26 so the app runs in the `flotion-test` VM.
 
 ## Usage (caller's view)
@@ -38,6 +40,12 @@ flowchart LR
   S -- "geometry.canvas" --> PF[panel frame]
   S -- "nextDeadline" --> DA[DeadlineAlarm]
   DA -- ".tick" --> C
+  MR["perl + MediaRemoteAdapter.framework: stream"] -- "JSON lines" --> AS[AdapterSource]
+  AS -- ".nowPlaying" --> C
+  CA[CoreAudio listeners] -- ".outputVolume" --> C
+  S -- "media.request" --> MS[MediaSink]
+  MS -- "perl … send / seek" --> MR2[the player]
+  MS -- "set volume" --> CA
   S -. "observed" .-> V
 ```
 
@@ -55,6 +63,10 @@ flowchart LR
 
 **Interface depth.** The shell sees `NotchState` (four read-only parts and five projections), `NotchEvent` and `reduce`. Hidden behind that: the transition table, settle-first ordering, which phase follows which, the grace period, the edit lock, minute entry, rounding, layout sizes and the notch-rect math.
 
+**One rule for the wings.** `NotchState.wings` lists what may fill the closed notch in priority order and takes the first: an unseen finished timer, then a running or paused timer, then music playing (or paused less than 5 s ago). `layout` follows from it (`.alert`, `.glance`, `.music`). Opening the notch shows the page of whatever the wings showed; `pages` lists the pages the top strip offers chips for (music only while something plays).
+
+**Music is a report plus an expectation.** `AdapterSource` runs the vendored adapter's `stream` in `/usr/bin/perl`, parses each JSON line with `AdapterStream` (pure, in the package, diff lines merged into the last full payload), converts the adapter's wall-clock timestamp to an instant, and sends `.nowPlaying`. `Media` keeps the last report; the position is derived from an anchor (position, instant, rate), like the countdown's deadline. A refresh that predicts the same position within 0.5 s changes nothing, so the adapter's periodic updates never reach SwiftUI. A report of nothing playing waits 1.5 s before it counts, which bridges the gap between tracks. A command from a view is resolved in the domain (play/pause becomes play or pause against what is known, a seek is clamped, a live stream cannot seek), shown at once as an expectation, and issued as `media.request` with a new id. `MediaSink` sends each id once: a short-lived `perl … send N` or `seek µs`, or the volume through CoreAudio. The expectation ends when a report agrees or after 2 s, so a command the player ignores reverts by itself. The volume is the Mac's output volume, not the player's: MediaRemote has no per-app volume.
+
 Deliberately not done: multiple timers, persistence across relaunch, launch at login, settings.
 
 ## Synthesis decision
@@ -67,6 +79,7 @@ Three candidates were designed in parallel (Claude Opus 5.5, GPT-6.2 Sol, Gemini
 - **From the cross-judge:** a timer that finishes while the notch is already open still rings (only *opening* the notch acknowledges, not *being* open); one public mutator instead of `reduce` plus `reducing`; and the shell re-samples the pointer when the layout changes under a still cursor, so the canvas never keeps taking clicks after Esc.
 - **Rejected:** candidate 2's trigger strip below the notch (the user asked to hover the notch itself) and its resized window; candidate 3's effect-returning reducer and pointer position in observed state (every mouse move re-rendered SwiftUI).
 - **Redesign (Pomodoro):** click to open instead of hover (a dwell kept opening it on the way to the menu bar), Focus 50/25 with matching breaks and Custom minutes, silent completion, and a smaller 400 × 142 panel whose content fades in after the shape springs open.
+- **Music:** the vendored [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3, tag v0.9.0) in `/usr/bin/perl`, because an unentitled process gets no now-playing info from MediaRemote on macOS 15.4 and later (probed on macOS 27: nil in-process, full info through perl), it covers browser tabs, and it needs no permission. AppleScript to Music and Spotify was rejected for v1: it misses browsers and needs an Automation prompt per app. A timer, running or paused, beats music for the wings. Stop is in the right-click menu; the page has previous, play/pause and next.
 - **Late constraints:** the ArcX layout (XcodeGen app + `NotchedKit` package, `Scripts/`, the Debug self-test) and testing in the Tart VM.
 
 ## Tradeoffs accepted
@@ -84,6 +97,8 @@ Three candidates were designed in parallel (Claude Opus 5.5, GPT-6.2 Sol, Gemini
 - **A reducer that returns effects.** Every effect becomes edge-triggered, so duplicates and losses need bookkeeping. Projecting level-triggered state gives idempotence for free.
 
 ## Open questions and risks
+
+- Music depends on `/usr/bin/perl` being allowed to load an ad-hoc signed framework and to read MediaRemote. If a macOS update closes that, the stream reports nothing and music silently disappears; the timer is unaffected. A fallback through AppleScript (Music and Spotify only, behind a click) is the follow-up.
 
 - Do menu-bar items beside the physical notch still get every click under the transparent canvas at `.statusBar` level? Verified in the VM only for the fallback pill; needs a check on a notched MacBook.
 - Should an idle notch on an external display show the pill, or nothing until a timer runs?

@@ -43,7 +43,10 @@ The title follows the commit format. Fill in the description from [the template]
 
 | Change | Place | Test it in |
 |---|---|---|
-| Timer, phases, open/close, typing, layout sizes, anything a rule decides | `Packages/NotchedKit/Sources/NotchedCore` | `NotchedCoreTests` |
+| Timer, phases, open/close, typing, music, wing priority, layout sizes, anything a rule decides | `Packages/NotchedKit/Sources/NotchedCore` | `NotchedCoreTests` |
+| Now-playing rules, the adapter's line format | `Packages/NotchedKit/Sources/NotchedCore/Media/` | `NotchedCoreTests` |
+| Running the adapter, CoreAudio volume, artwork | `App/Media/` | `Scripts/vm-selftest.sh` (live media check) |
+| The vendored adapter | `Vendor/MediaRemoteAdapter/`, only through `Scripts/vendor-mediaremote-adapter.sh` | `Scripts/vm-selftest.sh` |
 | The panel, mouse monitors, key presses, screen and wake observers | `App/Notch/NotchController.swift`, `NotchPanel.swift` | `App/Debug/SelfTest.swift` |
 | How it looks | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
 

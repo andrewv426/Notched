@@ -9,6 +9,9 @@ struct ShellOptions {
     /// Mouse monitors, screen-change and wake observers.
     var followsRealInput = true
     var mayTakeKeyFocus = true
+    /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
+    /// run sends synthetic `.nowPlaying` events instead and never touches a player.
+    var followsRealMedia = true
 }
 
 /// The shell. Holds the one `NotchState`, turns every input into a `NotchEvent`, and after each
@@ -21,6 +24,8 @@ struct ShellOptions {
 ///   panel key presses while editing        → .key
 ///   didChangeScreenParameters              → .screensChanged
 ///   NSWorkspace.didWake, DeadlineAlarm     → .tick
+///   AdapterSource (the adapter's stream)   → .nowPlaying
+///   SystemVolume (CoreAudio listeners)     → .outputVolume
 ///   views                                  → everything else
 ///
 /// Outputs ← `reconcile` (each one does nothing when AppKit already matches):
@@ -28,6 +33,7 @@ struct ShellOptions {
 ///   capturesPointer  → panel.ignoresMouseEvents
 ///   wantsKeyFocus    → panel key status
 ///   nextDeadline     → alarm
+///   media.request    → MediaSink
 ///   layout           → SwiftUI, which observes `state` directly
 @MainActor
 @Observable
@@ -38,6 +44,9 @@ final class NotchController {
     @ObservationIgnored let options: ShellOptions
     @ObservationIgnored private(set) var panel: NotchPanel?
     @ObservationIgnored private let alarm = DeadlineAlarm()
+    @ObservationIgnored let artwork = ArtworkCache()
+    @ObservationIgnored private(set) var media: MediaSink?
+    @ObservationIgnored private var mediaSource: AdapterSource?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
 
@@ -65,7 +74,19 @@ final class NotchController {
             installMonitors()
             installObservers()
         }
+        let source = options.followsRealMedia
+            ? AdapterSource(bundle: .main, artwork: artwork) { [weak self] in self?.send(.nowPlaying($0)) } : nil
+        let volume = options.followsRealMedia ? SystemVolume { [weak self] in self?.send(.outputVolume($0)) } : nil
+        media = MediaSink(source: source, volume: volume)
+        mediaSource = source
         reconcile(from: nil)
+        source?.start()
+        volume?.start()
+    }
+
+    /// Ends the adapter process, which would otherwise outlive the app until its next write.
+    func stop() {
+        mediaSource?.stop()
     }
 
     /// The single entry point for change. Reads the clock once per event, and assigns only on a
@@ -96,6 +117,7 @@ final class NotchController {
             panel.orderFrontRegardless()
         }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
+        media?.reflect(state.media.request)
 
         // The shape changed under a cursor that may not have moved: Esc or Return can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.
