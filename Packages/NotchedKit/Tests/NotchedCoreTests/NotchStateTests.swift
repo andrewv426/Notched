@@ -277,7 +277,12 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
             let r = geometry.activeRect(for: layout)
             #expect(geometry.canvas.contains(r))
             #expect(r.maxY == geometry.screenFrame.maxY)
-            #expect(r.midX == geometry.notch.midX)
+            #expect(r.contains(geometry.notch))
+            if layout.showsActivityStrip {
+                #expect(r.minY == geometry.notch.minY)
+            } else {
+                #expect(r.midX == geometry.notch.midX)
+            }
         }
         #expect(geometry.activeRect(for: .expanded).contains(inPanel))
     }

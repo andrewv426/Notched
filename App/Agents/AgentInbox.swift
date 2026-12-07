@@ -73,7 +73,8 @@ final class AgentInbox {
                 continue
             }
             if liveness == .alive, let pid = record.pid { running.insert(pid) }
-            sessions.append(AgentSession(record: record, liveness: liveness, wallNow: wallNow, now: now))
+            sessions.append(AgentSession(record: record, liveness: liveness, wallNow: wallNow, now: now,
+                                         branch: Self.branch(in: record.cwd)))
         }
         watchExits(of: running)
         send(sessions)
@@ -82,6 +83,29 @@ final class AgentInbox {
     private static func liveness(of record: AgentRecord) -> Liveness {
         guard let pid = record.pid, let start = record.pidStart else { return .untracked }
         return AgentProcess.isRunning(pid: pid, start: start) ? .alive : .exited
+    }
+
+    private static func branch(in cwd: String?) -> String? {
+        guard let cwd else { return nil }
+        var folder = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+        while folder.path != "/" {
+            var git = folder.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: git.path, isDirectory: &isDirectory) {
+                if !isDirectory.boolValue {
+                    let prefix = "gitdir: "
+                    guard let pointer = try? String(contentsOf: git, encoding: .utf8), pointer.hasPrefix(prefix) else { return nil }
+                    let path = pointer.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
+                    git = URL(fileURLWithPath: path, isDirectory: true, relativeTo: folder).standardizedFileURL
+                }
+                let prefix = "ref: refs/heads/"
+                guard let head = try? String(contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8),
+                      head.hasPrefix(prefix) else { return nil }
+                return head.dropFirst(prefix.count).trimmingCharacters(in: .newlines)
+            }
+            folder.deleteLastPathComponent()
+        }
+        return nil
     }
 
     /// One exit watch per running agent process, so a killed agent leaves the notch at once.

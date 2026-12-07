@@ -15,6 +15,9 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public let id: AgentSessionID
     /// The last path component of the agent's working directory.
     public let project: String
+    public let branch: String?
+    public let promptPreview: String?
+    public let toolDetail: String?
     public let status: AgentStatus
     public let toolName: String?
     public let host: String?
@@ -27,10 +30,13 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
 
     /// Converts wall-clock seconds to instants on this process's clock, so the domain keeps one clock.
     /// A time in the future (a clock change) is clamped to `now`.
-    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant) {
+    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant, branch: String? = nil) {
         func instant(_ wall: Double) -> Instant { now.advanced(by: .seconds(-max(0, wallNow - wall))) }
         id = AgentSessionID(tool: record.tool, session: record.session)
         project = record.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? record.session
+        self.branch = branch
+        promptPreview = record.promptPreview
+        toolDetail = record.toolDetail
         status = record.status
         toolName = record.toolName
         host = record.host
@@ -136,6 +142,10 @@ public struct AgentBoard: Equatable, Sendable {
     /// Unseen sessions that need the user, most urgent first.
     public var attention: [AgentSession] {
         visible.filter { notice($0) == nil && $0.status != .working }
+    }
+
+    public var toReview: [AgentSession] {
+        visible.filter { $0.status.needsInput || ($0.status.isFinished && !isSeen($0)) }
     }
 
     /// The colour of the badge: the most urgent visible status.

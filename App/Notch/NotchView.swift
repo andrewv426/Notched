@@ -3,15 +3,16 @@ import NotchedCore
 import SwiftUI
 
 /// The root view. It fills the fixed canvas and draws one black shape hanging from the top edge,
-/// sized by `geometry.size(for: layout)`. Opening springs the shape out first and fades the content
+/// sized by `state.activeRect`. Opening springs the shape out first and fades the content
 /// in after it; closing fades the content out first. Views read `controller.state` and call
 /// `controller.send`; they hold no timer or pointer state of their own.
 struct NotchView: View {
     let controller: NotchController
+    private enum AgentBadges { case working, review, both }
 
     var body: some View {
         let state = controller.state
-        let size = state.geometry.size(for: state.layout)
+        let rect = state.activeRect
         let isOpen = state.layout == .expanded
         ZStack(alignment: .top) {
             Color.black
@@ -21,12 +22,13 @@ struct NotchView: View {
                     insertion: .blurFade.animation(.easeOut(duration: 0.28).delay(isOpen ? 0.1 : 0.06)),
                     removal: .blurFade.animation(.easeIn(duration: 0.1))))
         }
-        .frame(width: size.width, height: size.height, alignment: .top)
+        .frame(width: rect.width, height: rect.height, alignment: .top)
         .clipShape(NotchShape(radius: isOpen ? 26 : 10))
+        .offset(x: rect.midX - state.geometry.canvas.midX)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(.white)
         .animation(isOpen ? .spring(response: 0.42, dampingFraction: 0.74) : .spring(response: 0.3, dampingFraction: 0.95),
-                   value: state.layout)
+                   value: rect)
         .contextMenu {
             if state.media.nowPlaying != nil {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
@@ -38,69 +40,151 @@ struct NotchView: View {
     @ViewBuilder
     private func content(for state: NotchState) -> some View {
         let notch = state.geometry.notch.size
+        let bounds = state.activeRect
+        let size = bounds.size
         switch state.layout {
         case .dormant:
             Color.clear.frame(width: 0, height: 0)
-        case .peek:
-            if case .agentsBusy(let count) = state.wings, let tone = state.agents.tone {
-                Wings(notchWidth: notch.width, height: notch.height) {
-                    Spinner(color: tone.color).frame(width: 11, height: 11)
-                } trailing: {
-                    Text("\(count)").font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(tone.color)
+        case .peek, .callout, .combined:
+            let pages = state.activityPages
+            let sections = state.geometry.activitySections(for: pages)
+            let splitAgents = sections.count > pages.count
+            ZStack(alignment: .topLeading) {
+                ForEach(sections.indices, id: \.self) { index in
+                    let (page, rect) = sections[index]
+                    let badge: AgentBadges = rect.midX < state.geometry.notch.midX ? .working : .review
+                    activity(page, state: state, badges: splitAgents ? badge : .both, compact: pages == [.timer, .agents])
+                        .frame(width: rect.width, height: rect.height)
+                        .overlay(alignment: .leading) {
+                            if index > 0, sections[index - 1].rect.maxX == rect.minX {
+                                Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 20)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction {
+                            controller.send(.pointerDown(CGPoint(x: rect.midX, y: rect.midY)))
+                        }
+                        .offset(x: rect.minX - bounds.minX)
                 }
-                .frame(width: state.geometry.size(for: .peek).width)
             }
-        case .callout:
-            if case .agentAttention(let session, let others) = state.wings {
-                Wings(notchWidth: notch.width, height: notch.height) {
-                    PulsingGlyph(status: session.status)
-                } trailing: {
-                    HStack(spacing: 3) {
-                        Text(session.project).lineLimit(1).truncationMode(.tail)
-                        if others > 0 { Text("+\(others)").foregroundStyle(.white.opacity(0.5)).fixedSize() }
-                    }
-                    .font(.system(size: 12, weight: .semibold))
-                }
-                .frame(width: state.geometry.size(for: .callout).width)
-            }
-        case .glance:
+            .id(pages)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        case .glance, .alert:
             let accent = (state.countdown.phase ?? state.selection).accent
-            Wings(notchWidth: notch.width, height: notch.height) {
-                ClockText(countdown: state.countdown) { now in
-                    ProgressRing(fraction: state.countdown.fractionRemaining(at: now), accent: accent).frame(width: 15, height: 15)
-                }
+            Wings(notch: notch, width: size.width) {
+                timerIndicator(state.countdown, done: state.layout == .alert, accent: accent)
             } trailing: {
-                ClockText(countdown: state.countdown) { now in
-                    Text(state.countdown.readout(at: now).text).font(.system(size: 13, weight: .semibold).monospacedDigit())
-                }
-                .opacity(state.countdown.isPaused ? 0.45 : 1)
+                timerReadout(state.countdown, done: state.layout == .alert, accent: accent)
             }
-            .overlay(alignment: .leading) { AgentBadge(tone: state.agentBadge) }
-            .frame(width: state.geometry.size(for: .glance).width)
         case .music:
             if let playing = state.media.nowPlaying {
-                Wings(notchWidth: notch.width, height: notch.height) {
-                    Artwork(image: controller.artwork.image(for: playing.track.artwork), player: playing.player,
-                            size: 18, corner: 4)
-                } trailing: {
+                Wings(notch: notch, width: size.width) {
                     Waveform(playing: playing.isPlaying).font(.system(size: 13, weight: .semibold))
+                } trailing: {
+                    musicArtwork(playing)
                 }
-                .overlay(alignment: .leading) { AgentBadge(tone: state.agentBadge) }
-                .frame(width: state.geometry.size(for: .music).width)
             }
-        case .alert:
-            let accent = (state.countdown.phase ?? state.selection).accent
-            Wings(notchWidth: notch.width, height: notch.height) {
-                PulsingDot(color: accent)
-            } trailing: {
-                Text("Done").font(.system(size: 13, weight: .semibold)).foregroundStyle(accent)
-            }
-            .overlay(alignment: .leading) { AgentBadge(tone: state.agentBadge) }
-            .frame(width: state.geometry.size(for: .alert).width)
         case .expanded:
             ExpandedPanel(state: state, artwork: controller.artwork, send: controller.send)
-                .frame(width: state.geometry.size(for: .expanded).width, height: state.geometry.size(for: .expanded).height)
+                .frame(width: size.width, height: size.height)
         }
+    }
+
+    @ViewBuilder
+    private func activity(_ page: PanelPage, state: NotchState, badges: AgentBadges, compact: Bool) -> some View {
+        switch page {
+        case .timer:
+            let done = state.ringing != nil
+            let accent = (state.countdown.phase ?? state.selection).accent
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 3) {
+                        timerIndicator(state.countdown, done: done, accent: accent, size: 9)
+                        timerReadout(state.countdown, done: done, accent: accent, size: 11)
+                    }
+                    .fixedSize()
+                    timerReadout(state.countdown, done: done, accent: accent, size: 11)
+                }
+                .padding(.leading, 12)
+                .padding(.trailing, 6)
+            } else {
+                HStack(spacing: 6) {
+                    timerIndicator(state.countdown, done: done, accent: accent)
+                    timerReadout(state.countdown, done: done, accent: accent)
+                }
+            }
+        case .agents:
+            let working = state.agents.visible.filter { $0.status == .working }.count
+            let review = state.agents.toReview
+            let reviewStatus = (review.first { $0.status.needsInput } ?? review.first)?.status ?? .done
+            HStack(spacing: compact ? 8 : 12) {
+                if badges != .review {
+                    agentCount(working, status: .working, label: "working", compact: compact)
+                }
+                if badges != .working {
+                    agentCount(review.count, status: reviewStatus, label: "to review",
+                               pulsing: !state.agents.attention.isEmpty, compact: compact)
+                }
+            }
+            .padding(.trailing, compact ? 8 : 0)
+        case .music:
+            if let playing = state.media.nowPlaying {
+                HStack(spacing: 6) {
+                    musicArtwork(playing, size: 26)
+                    Waveform(playing: playing.isPlaying).font(.system(size: 11, weight: .semibold))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func timerIndicator(_ countdown: Countdown, done: Bool, accent: Color, size: CGFloat = 15) -> some View {
+        if done {
+            PulsingDot(color: accent, size: size * 0.6)
+        } else {
+            ClockText(countdown: countdown) { now in
+                ProgressRing(fraction: countdown.fractionRemaining(at: now), accent: accent).frame(width: size, height: size)
+            }
+        }
+    }
+
+    private func timerReadout(_ countdown: Countdown, done: Bool, accent: Color, size: CGFloat = 13) -> some View {
+        ClockText(countdown: countdown) { now in
+            Text(done ? "Done" : countdown.readout(at: now).text)
+                .font(.system(size: size, weight: .semibold).monospacedDigit())
+                .foregroundStyle(done ? accent : .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .opacity(countdown.isPaused ? 0.45 : 1)
+    }
+
+    private func musicArtwork(_ playing: NowPlaying, size: CGFloat = 18) -> some View {
+        Artwork(image: controller.artwork.image(for: playing.track.artwork), player: playing.player, size: size, corner: 4)
+    }
+
+    private func agentCount(_ count: Int, status: AgentStatus, label: String, pulsing: Bool = false, compact: Bool) -> some View {
+        let color = count == 0 ? .white.opacity(0.4) : status.color
+        let size: CGFloat = compact ? 10 : 12
+        return HStack(spacing: compact ? 3 : 5) {
+            if status == .working, count > 0 {
+                Spinner(color: color).frame(width: size - 2, height: size - 2)
+            } else if pulsing {
+                PulsingGlyph(status: status).scaleEffect(size / 16).frame(width: size, height: size)
+            } else {
+                Image(systemName: status.symbol)
+                    .font(.system(size: size - 2, weight: .bold))
+                    .frame(width: size, height: size)
+            }
+            Text(count, format: .number)
+                .font(.system(size: compact ? 11 : 12, weight: .semibold).monospacedDigit())
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(color)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(count) \(label)")
     }
 }
 
@@ -152,13 +236,13 @@ extension AgentStatus {
 }
 
 extension AgentSession {
-    /// The row's second column: what the agent is doing or waiting for.
+    /// what the agent is doing or waiting for
     var detail: String {
         switch status {
-        case .working: toolName.map { "Working · \($0)" } ?? "Working"
-        case .permission: toolName.map { "Allow \($0)?" } ?? "Needs permission"
+        case .working: toolDetail ?? toolName.map { "Using \($0)" } ?? promptPreview ?? "Working"
+        case .permission: toolDetail ?? toolName.map { "Allow \($0)?" } ?? "Needs permission"
         case .question: toolName == "ExitPlanMode" ? "Plan to review" : "Has a question"
-        case .done: "Done"
+        case .done: promptPreview ?? "Completed"
         case .failed: "Failed"
         }
     }
@@ -220,19 +304,20 @@ struct NotchShape: Shape {
 
 /// Content either side of the camera: `leading` left of the cutout, `trailing` right of it.
 private struct Wings<Leading: View, Trailing: View>: View {
-    let notchWidth: CGFloat
-    let height: CGFloat
+    let notch: CGSize
+    let width: CGFloat
     @ViewBuilder let leading: Leading
     @ViewBuilder let trailing: Trailing
 
     var body: some View {
+        let wing = (width - notch.width) / 2 - 8
         HStack(spacing: 0) {
-            leading.frame(maxWidth: .infinity)
-            Color.clear.frame(width: notchWidth)
-            trailing.frame(maxWidth: .infinity)
+            leading.frame(width: wing)
+            Color.clear.frame(width: notch.width)
+            trailing.frame(width: wing)
         }
         .padding(.horizontal, 8)
-        .frame(height: height)
+        .frame(height: notch.height)
     }
 }
 
@@ -624,19 +709,6 @@ private struct PulsingGlyph: View {
     }
 }
 
-/// A dot at the outer edge of the left wing: agents have something to show while the timer owns
-/// the wings.
-private struct AgentBadge: View {
-    let tone: AgentStatus?
-
-    var body: some View {
-        if let tone {
-            Circle().fill(tone.color).frame(width: 6, height: 6).padding(.leading, 12)
-        }
-    }
-}
-
-/// The Agents page: one row per session, most urgent first. Clicking a row brings its app forward.
 private struct AgentList: View {
     let state: NotchState
     let send: (NotchEvent) -> Void
@@ -649,53 +721,98 @@ private struct AgentList: View {
                 .foregroundStyle(.white.opacity(0.4))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
+            let groups = [
+                ("Needs You", sessions.filter { $0.status.needsInput }),
+                ("Working", sessions.filter { $0.status == .working }),
+                ("Completed", sessions.filter { $0.status.isFinished }),
+            ].filter { !$0.1.isEmpty }
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 ScrollView(.vertical) {
-                    VStack(spacing: 2) {
-                        ForEach(sessions) { session in
-                            AgentRow(session: session, seen: state.agents.isSeen(session), now: .now) {
-                                send(.agentActivated(session.id))
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(groups.indices, id: \.self) { index in
+                            let (title, rows) = groups[index]
+                            if index > 0 {
+                                Divider().overlay(.white.opacity(0.12)).padding(.vertical, 5)
+                            }
+                            Text(title)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.52))
+                                .padding(.horizontal, 8)
+                                .padding(.top, 4)
+                                .accessibilityAddTraits(.isHeader)
+                            ForEach(rows) { session in
+                                AgentRow(session: session, now: .now) {
+                                    send(.agentActivated(session.id))
+                                }
                             }
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                 }
                 .scrollIndicators(.never)
             }
+            .background(.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.horizontal, 9)
+            .padding(.bottom, 9)
         }
     }
 }
 
 private struct AgentRow: View {
     let session: AgentSession
-    let seen: Bool
     let now: Instant
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: session.status.symbol)
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(session.status.color)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(session.status.color.opacity(0.16)))
-                Text(session.project)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
-                Text(session.detail)
-                    .font(.system(size: 12))
-                    .foregroundStyle(session.status == .working ? .white.opacity(0.5) : session.status.color)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                Text("\(session.id.tool.name) · \(session.elapsed(at: now))")
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.4))
+                ZStack {
+                    Circle().fill(session.status.color)
+                    if session.status == .working {
+                        Spinner(color: .black.opacity(0.8)).frame(width: 12, height: 12)
+                    } else {
+                        Image(systemName: session.status.symbol)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.black.opacity(0.8))
+                    }
+                }
+                .frame(width: 26, height: 26)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(session.project)
+                            .font(.system(size: 13, weight: .semibold))
+                            .layoutPriority(1)
+                        if let branch = session.branch {
+                            SwiftUI.Label(branch, systemImage: "arrow.triangle.branch")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.52))
+                        }
+                    }
+                    Text(session.detail)
+                        .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
+                        .foregroundStyle(.white.opacity(0.62))
+                }
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if session.status.needsInput, session.host != nil {
+                    Text("Open")
+                        .font(.system(size: 11, weight: .semibold))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(.white.opacity(0.14), in: Capsule())
+                } else {
+                    Text("\(session.id.tool.name) · \(session.elapsed(at: now))")
+                        .font(.system(size: 10, weight: .medium).monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.48))
+                        .fixedSize()
+                }
             }
             .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8).fill(.white.opacity(seen ? 0.04 : 0.09)))
+            .frame(height: 38)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressScale())

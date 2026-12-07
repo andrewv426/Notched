@@ -6,14 +6,19 @@ public struct HookInput: Equatable, Sendable {
     public let sessionID: String
     public let event: HookEvent
     public let cwd: String?
+    public let promptPreview: String?
+    public let toolDetail: String?
     /// A subagent sent the event (Claude Code's `agent_id`).
     public let fromSubagent: Bool
 
-    public init(sessionID: String, event: HookEvent, cwd: String? = nil, fromSubagent: Bool = false) {
+    public init(sessionID: String, event: HookEvent, cwd: String? = nil, fromSubagent: Bool = false,
+                promptPreview: String? = nil, toolDetail: String? = nil) {
         self.sessionID = sessionID
         self.event = event
         self.cwd = cwd
         self.fromSubagent = fromSubagent
+        self.promptPreview = promptPreview
+        self.toolDetail = toolDetail
     }
 }
 
@@ -67,7 +72,8 @@ extension HookInput {
         }
         guard let session, let name = name ?? fallback else { return nil }
 
-        let toolName = tool == .antigravity ? (json["toolCall"] as? [String: Any])?["name"] as? String : text("tool_name")
+        let toolCall = json["toolCall"] as? [String: Any]
+        let toolName = tool == .antigravity ? toolCall?["name"] as? String : text("tool_name")
         let event: HookEvent? = switch tool {
         case .claude: claude(name, tool: toolName, notification: text("notification_type"))
         case .codex: codex(name, tool: toolName)
@@ -75,7 +81,36 @@ extension HookInput {
         case .antigravity: antigravity(name, tool: toolName, termination: text("terminationReason"))
         }
         guard let event else { return nil }
-        return HookInput(sessionID: session, event: event, cwd: cwd, fromSubagent: text("agent_id") != nil)
+        let prompt = event == .prompt ? text(tool == .antigravity ? "lastUserInput" : "prompt") : nil
+        let args = (tool == .antigravity ? toolCall?["args"] : json["tool_input"]) as? [String: Any]
+        return HookInput(sessionID: session, event: event, cwd: cwd, fromSubagent: text("agent_id") != nil,
+                         promptPreview: prompt.flatMap(preview), toolDetail: event.toolName.flatMap { detail($0, args) })
+    }
+
+    private static func detail(_ tool: String, _ args: [String: Any]?) -> String? {
+        guard let args else { return nil }
+        if let command = (args["command"] ?? args["cmd"] ?? args["CommandLine"]) as? String {
+            return preview(command)
+        }
+        if let path = (args["file_path"] ?? args["path"] ?? args["TargetFile"] ?? args["AbsolutePath"]) as? String,
+           !path.isEmpty {
+            let file = URL(fileURLWithPath: path).lastPathComponent
+            if tool.localizedCaseInsensitiveContains("read") { return preview("Reading \(file)") }
+            if ["edit", "write", "patch"].contains(where: tool.localizedCaseInsensitiveContains) {
+                return preview("Editing \(file)")
+            }
+            return preview(file)
+        }
+        return nil
+    }
+
+    private static func preview(_ text: String) -> String? {
+        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !line.isEmpty else { return nil }
+        let prefix = line.prefix(119)
+        if line.count <= 120 { return line }
+        let end = prefix.lastIndex(of: " ") ?? prefix.endIndex
+        return String(prefix[..<end]) + "…"
     }
 
     private static func claude(_ name: String, tool: String?, notification: String?) -> HookEvent? {
@@ -197,12 +232,15 @@ public enum HookMapping {
         case .status(let status):
             // A permission notification names no tool; the permission it announces is for the tool just started.
             let toolName = input.event.toolName ?? (status == .permission ? previous?.toolName : nil)
+            let sameTool = toolName != nil && toolName == previous?.toolName
             return AgentRecord(
                 tool: context.tool, session: input.sessionID, cwd: input.cwd ?? previous?.cwd,
                 status: status, toolName: toolName,
                 since: previous?.status == status ? previous?.since ?? wallNow : wallNow,
                 updated: wallNow, ended: false,
-                pid: context.pid, pidStart: context.pidStart, host: context.host ?? previous?.host)
+                pid: context.pid, pidStart: context.pidStart, host: context.host ?? previous?.host,
+                promptPreview: input.event == .prompt ? input.promptPreview : previous?.promptPreview,
+                toolDetail: input.toolDetail ?? (sameTool ? previous?.toolDetail : nil))
         }
     }
 }

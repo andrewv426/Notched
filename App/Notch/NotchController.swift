@@ -135,7 +135,7 @@ final class NotchController {
 
         // The shape changed under a cursor that may not have moved: Esc or Return can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.
-        if options.followsRealInput, let old, old.layout != state.layout {
+        if options.followsRealInput, let old, old.activeRect != state.activeRect {
             send(.pointerMoved(NSEvent.mouseLocation, dragging: NSEvent.pressedMouseButtons != 0))
         }
     }

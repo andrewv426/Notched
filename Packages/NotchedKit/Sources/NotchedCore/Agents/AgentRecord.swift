@@ -73,9 +73,12 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var pidStart: Double?
     /// The bundle id of the app the agent runs in (`__CFBundleIdentifier`): Terminal, T3 Code, …
     public var host: String?
+    public var promptPreview: String?
+    public var toolDetail: String?
 
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
-                since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?) {
+                since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
+                promptPreview: String? = nil, toolDetail: String? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -88,6 +91,8 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.pid = pid
         self.pidStart = pidStart
         self.host = host
+        self.promptPreview = promptPreview
+        self.toolDetail = toolDetail
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never

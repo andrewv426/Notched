@@ -5,7 +5,7 @@ import CoreGraphics
 public enum NotchLayout: Hashable, Sendable, CaseIterable {
     /// Idle and closed: exactly the hardware notch (or the fallback pill).
     case dormant
-    /// Only agents are busy: narrow wings, a spinner on the left and the count on the right.
+    /// agents only, with a project and agent name or count
     case peek
     /// Running or paused and closed: wings either side of the notch, a ring on the left and the
     /// remaining time on the right.
@@ -15,11 +15,14 @@ public enum NotchLayout: Hashable, Sendable, CaseIterable {
     case music
     /// Finished, not yet seen, and closed: the same wings, pulsing "Done".
     case alert
-    /// An agent finished or needs input, not yet seen: wider wings, a pulsing glyph on the left and
-    /// the project on the right.
+    /// an agent finished or needs input
     case callout
+    /// two or more activities share the strip
+    case combined
     /// Open: the full panel hanging below the notch.
     case expanded
+
+    public var showsActivityStrip: Bool { self == .peek || self == .callout || self == .combined }
 }
 
 /// Where the notch is and how big each layout is, in global AppKit coordinates (origin bottom-left).
@@ -58,41 +61,75 @@ public struct NotchGeometry: Equatable, Sendable {
         self.init(screenFrame: screenFrame, hardwareNotch: cutout)
     }
 
-    /// Size of the black shape for a layout. Every layout hangs from the top edge, centred on the notch.
-    public func size(for layout: NotchLayout) -> CGSize {
-        switch layout {
-        case .dormant: notch.size
-        case .peek: CGSize(width: notch.width + 2 * Metrics.peekWing, height: notch.height)
-        case .glance, .music, .alert: CGSize(width: notch.width + 2 * Metrics.wing, height: notch.height)
-        case .callout: CGSize(width: notch.width + 2 * Metrics.calloutWing, height: notch.height)
-        case .expanded: CGSize(width: max(notch.width + 2 * Metrics.panelWing, Metrics.panelMinWidth),
-                               height: notch.height + Metrics.panelBody)
-        }
-    }
+    /// size of the black shape for a layout
+    public func size(for layout: NotchLayout) -> CGSize { activeRect(for: layout).size }
 
     /// The panel's fixed frame: the union of every layout's rect. The window never resizes when the
     /// notch opens or closes; SwiftUI animates the shape inside it, and `ignoresMouseEvents` keeps
     /// the rest of the canvas click-through.
     public var canvas: CGRect {
-        NotchLayout.allCases.map(activeRect(for:)).reduce(CGRect.null) { $0.union($1) }
+        NotchLayout.allCases.map(activeRect(for:)).reduce(agentsPanel) { $0.union($1) }
+    }
+
+    public var agentsPanel: CGRect {
+        let panel = activeRect(for: .expanded)
+        let height = notch.height + Metrics.agentsBody
+        return CGRect(x: panel.minX, y: screenFrame.maxY - height, width: panel.width, height: height)
     }
 
     /// The shape's rect for a layout. One rect decides both "is the pointer on the notch" and
     /// "does the window take this click".
     public func activeRect(for layout: NotchLayout) -> CGRect {
-        let s = size(for: layout)
+        let s: CGSize
+        switch layout {
+        case .dormant: return notch
+        case .glance, .music, .alert: s = CGSize(width: notch.width + 2 * Metrics.wing, height: notch.height)
+        case .peek, .callout: return activityRect(for: [.agents])
+        case .combined:
+            return activityRect(for: [.timer, .agents]).union(activityRect(for: [.timer, .music]))
+                .union(activityRect(for: [.agents, .music]))
+        case .expanded:
+            s = CGSize(width: max(notch.width + 2 * Metrics.panelWing, Metrics.panelMinWidth),
+                       height: notch.height + Metrics.panelBody)
+        }
         return CGRect(x: notch.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height)
+    }
+
+    public func activityRect(for pages: [PanelPage]) -> CGRect {
+        activitySections(for: pages).reduce(notch) { $0.union($1.rect) }
+    }
+
+    /// split the agent badges around the camera when agents are alone
+    public func activitySections(for pages: [PanelPage]) -> [(page: PanelPage, rect: CGRect)] {
+        let compact = pages == [.timer, .agents]
+        let splitAgents = pages == [.agents]
+        let pages = pages.flatMap { splitAgents && $0 == .agents ? [.agents, .agents] : [$0] }
+        let widths = pages.map { page -> CGFloat in
+            if compact { return Metrics.timerAgentWidth }
+            return page == .agents ? (splitAgents ? Metrics.agentBadgeWidth : Metrics.agentWidth) : Metrics.activitySideWidth
+        }
+        let width = widths.reduce(0, +)
+        var x = hasHardwareNotch ? notch.minX - (widths.first ?? 0) : notch.midX - width / 2
+        return pages.enumerated().map { index, page in
+            if index == 1, hasHardwareNotch { x = notch.maxX }
+            let width = widths[index]
+            let rect = CGRect(x: x, y: notch.minY, width: width, height: notch.height)
+            x += width
+            return (page, rect)
+        }
     }
 
     enum Metrics {
         static let fallbackNotch = CGSize(width: 180, height: 26)
         /// Fits a ring on the left and "1:02:03" on the right.
         static let wing: CGFloat = 56
-        static let peekWing: CGFloat = 30
-        /// Fits a glyph on the left and a project name of about ten letters on the right.
-        static let calloutWing: CGFloat = 84
+        static let activitySideWidth: CGFloat = 86
+        static let agentWidth: CGFloat = 106
+        static let agentBadgeWidth: CGFloat = 54
+        static let timerAgentWidth: CGFloat = 72
         static let panelWing: CGFloat = 90
-        static let panelMinWidth: CGFloat = 400
+        static let panelMinWidth: CGFloat = 432
         static let panelBody: CGFloat = 104
+        static let agentsBody: CGFloat = 204
     }
 }

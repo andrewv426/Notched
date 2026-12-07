@@ -62,7 +62,7 @@ public enum PanelPage: Equatable, Sendable {
     case agents
 }
 
-/// What the closed notch's wings show. `NotchState.wings` picks one by priority.
+/// one activity shown in the closed notch
 public enum WingContent: Equatable, Sendable {
     /// A finished timer the user has not opened.
     case timerDone
@@ -74,6 +74,14 @@ public enum WingContent: Equatable, Sendable {
     case music
     /// Agents are working, or wait on input the user has already seen.
     case agentsBusy(count: Int)
+
+    var page: PanelPage {
+        switch self {
+        case .timerDone, .timer: .timer
+        case .agentAttention, .agentsBusy: .agents
+        case .music: .music
+        }
+    }
 }
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
@@ -119,12 +127,18 @@ public struct NotchState: Equatable, Sendable {
     public mutating func reduce(_ event: NotchEvent, at now: Instant) {
         let wasOpen = surface.isOpen
         let before = countdown
+        var clickedPage: PanelPage?
         switch event {
         case .pointerMoved(let p, let dragging):
             // A drag over the closed notch is someone moving a window, not asking for the timer.
             surface.pointerMoved(inside: isOnShape(p) && !(dragging && !surface.isOpen), at: now)
         case .pointerDown(let p):
             let inside = isOnShape(p)
+            if inside, !wasOpen, layout.showsActivityStrip {
+                clickedPage = geometry.activitySections(for: activityPages).first { _, rect in
+                    p.x >= rect.minX && p.x < rect.maxX && p.y >= rect.minY && p.y <= rect.maxY
+                }?.page
+            }
             surface.pointerMoved(inside: inside, at: now)
             surface.pointerDown(inside: inside)
         case .keyFocusLost:
@@ -163,7 +177,10 @@ public struct NotchState: Equatable, Sendable {
             agents.activate(id, at: now)
             surface.close()
         case .showPage(let p):
-            if surface.isOpen, p != .music || media.nowPlaying != nil { page = p }
+            if surface.isOpen, p != .music || media.nowPlaying != nil {
+                page = p
+                if p == .timer { countdown.acknowledge() }
+            }
         case .nowPlaying(let n):
             media.report(n, at: now)
         case .outputVolume(let v):
@@ -186,12 +203,8 @@ public struct NotchState: Equatable, Sendable {
         // Custom with nothing typed is not a choice once typing ends.
         if selection == .custom, custom == nil, surface.mode != .editing { selection = .focus(lastFocus) }
         if surface.isOpen, !wasOpen {
-            switch wings {
-            case .agentAttention: page = .agents
-            case .music: page = .music
-            case .timerDone, .timer, .agentsBusy, nil: page = .timer
-            }
-            countdown.acknowledge()
+            page = clickedPage ?? wings.first?.page ?? .timer
+            if page == .timer { countdown.acknowledge() }
         }
         if page == .music, media.nowPlaying == nil { page = .timer }
         if surface.isOpen, page == .agents { agents.see() }
@@ -200,31 +213,26 @@ public struct NotchState: Equatable, Sendable {
 
     // MARK: Projections the shell reconciles
 
-    /// The one rule for what shares the closed notch, highest priority first. A timer the user
-    /// started, running or paused, beats music.
-    public var wings: WingContent? {
+    /// all visible activities, ordered by which page a click opens
+    public var wings: [WingContent] {
+        let done = ringing != nil
+        let hasTimer = done || countdown.isActive
+        let visible = agents.visible
         let attention = agents.attention
-        let byPriority: [WingContent?] = [
-            ringing.map { _ in .timerDone },
+        return [
+            done ? .timerDone : nil,
             attention.first.map { .agentAttention($0, others: attention.count - 1) },
-            countdown.isActive ? .timer : nil,
-            media.isShowing ? .music : nil,
-            agents.visible.isEmpty ? nil : .agentsBusy(count: agents.visible.count),
-        ]
-        return byPriority.lazy.compactMap { $0 }.first
-    }
-
-    /// A dot on the timer's or music's wings when agents have something to show behind them.
-    public var agentBadge: AgentStatus? {
-        switch wings {
-        case .timerDone, .timer, .music: agents.tone
-        case .agentAttention, .agentsBusy, nil: nil
-        }
+            countdown.isActive && !done ? .timer : nil,
+            media.isShowing && (!hasTimer || visible.isEmpty) ? .music : nil,
+            visible.isEmpty || !attention.isEmpty ? nil : .agentsBusy(count: visible.count),
+        ].compactMap { $0 }
     }
 
     public var layout: NotchLayout {
         if surface.isOpen { return .expanded }
-        switch wings {
+        let wings = wings
+        if wings.count > 1 { return .combined }
+        switch wings.first {
         case nil: return .dormant
         case .timerDone: return .alert
         case .agentAttention: return .callout
@@ -235,7 +243,16 @@ public struct NotchState: Equatable, Sendable {
     }
 
     /// The shape's current rect on screen.
-    public var activeRect: CGRect { geometry.activeRect(for: layout) }
+    public var activeRect: CGRect {
+        let layout = layout
+        if layout == .expanded, page == .agents { return geometry.agentsPanel }
+        return layout.showsActivityStrip ? geometry.activityRect(for: activityPages) : geometry.activeRect(for: layout)
+    }
+
+    public var activityPages: [PanelPage] {
+        let available = wings.map(\.page)
+        return [.timer, .agents, .music].filter { available.contains($0) }
+    }
 
     /// Whether a pointer position is on the shape. The top edge counts: a pointer pushed up into the
     /// notch rests at exactly `screenFrame.maxY`, which `CGRect.contains` treats as outside.

@@ -38,11 +38,13 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 
     /// A Claude Code hook as it arrives on stdin.
-    private func event(_ name: String, tool: String? = nil, type: String? = nil, agent: String? = nil) -> HookInput {
+    private func event(_ name: String, tool: String? = nil, type: String? = nil, agent: String? = nil,
+                       prompt: String? = nil) -> HookInput {
         var json: [String: String] = ["session_id": "s1", "hook_event_name": name, "cwd": "/Users/me/src/Notched"]
         json["tool_name"] = tool
         json["notification_type"] = type
         json["agent_id"] = agent
+        json["prompt"] = prompt
         return HookInput.parse(try! JSONEncoder().encode(json), tool: .claude)!
     }
 
@@ -83,7 +85,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
 
     @Test func claudeCodeJSONIsRead() {
         let json = #"{"session_id":"abc-123","transcript_path":"/x","cwd":"/r","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#
-        #expect(parse(.claude, json) == HookInput(sessionID: "abc-123", event: .toolStarted("Bash"), cwd: "/r"))
+        #expect(parse(.claude, json) == HookInput(sessionID: "abc-123", event: .toolStarted("Bash"), cwd: "/r", toolDetail: "ls"))
     }
 
     @Test(arguments: [
@@ -141,11 +143,13 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 
     @Test func repeatingAStatusKeepsWhenItBegan() {
-        let r = run([event("UserPromptSubmit"), event("PreToolUse", tool: "Read"), event("PostToolUse", tool: "Read"),
+        let r = run([event("UserPromptSubmit", prompt: "  Update   the notch\nplease  "),
+                     event("PreToolUse", tool: "Read"), event("PostToolUse", tool: "Read"),
                      event("PreToolUse", tool: "Bash")])
         #expect(r?.since == wall0)
         #expect(r?.updated == wall0 + 3)
         #expect(r?.toolName == "Bash")
+        #expect(r?.promptPreview == "Update the notch please")
     }
 
     @Test func aNewStatusStartsANewSince() {
@@ -172,8 +176,10 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 
     @Test func aNewPromptAfterTheProcessEndedIsAliveAgain() {
-        let r = run([event("Stop"), event("SessionEnd"), event("UserPromptSubmit")])
+        let r = run([event("UserPromptSubmit", prompt: "Old prompt"), event("Stop"), event("SessionEnd"),
+                     event("UserPromptSubmit", prompt: String(repeating: "notch ", count: 30))])
         #expect(r?.status == .working && r?.ended == false)
+        #expect(r?.promptPreview == String(repeating: "notch ", count: 18) + "notch…")
     }
 
     @Test func onlySafeSessionIdsBecomeFileNames() {
@@ -219,11 +225,11 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
 }
 
 @Suite struct AgentsInTheNotch {
-    @Test func busyAgentsGrowNarrowWingsAndASnapshotIsIdempotent() {
+    @Test func busyAgentsShowWingsAndASnapshotIsIdempotent() {
         var s = launched()
         s.reduce(.agents([session("a", .working), session("b", .working)]), at: secs(1))
         #expect(s.layout == .peek)
-        #expect(s.wings == .agentsBusy(count: 2))
+        #expect(s.wings == [.agentsBusy(count: 2)])
         let before = s
         s.reduce(.agents([session("a", .working), session("b", .working)]), at: secs(1))
         #expect(s == before)
@@ -236,7 +242,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         s.reduce(.agents([session("a", .working)]), at: secs(1))
         s.reduce(.agents([session("a", .done, since: 60, at: 60)]), at: secs(60))
         #expect(s.layout == .callout)
-        guard case .agentAttention(let top, others: 0) = s.wings else { Issue.record("\(String(describing: s.wings))"); return }
+        guard case .agentAttention(let top, others: 0) = s.wings.first else { Issue.record("\(s.wings)"); return }
         #expect(top.id == id("a") && top.project == "Notched")
         s.reduce(.tick, at: secs(600))
         #expect(s.layout == .callout)
@@ -270,8 +276,9 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.layout == .callout)
         s.reduce(.pointerDown(onNotch), at: secs(2))
         s.reduce(.pointerDown(farAway), at: secs(3))
-        #expect(s.wings == .agentsBusy(count: 1))
+        #expect(s.wings == [.agentsBusy(count: 1)])
         #expect(s.agents.tone == .permission)
+        #expect(s.agents.toReview.map(\.id) == [id("a")])
         s.reduce(.agents([session("a", .permission, since: 4, at: 4)]), at: secs(4))
         #expect(s.layout == .callout)
     }
@@ -281,13 +288,14 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         s.reduce(.run(TimerDuration(seconds: 60)!, .focus(.fifty)), at: t0)
         s.reduce(.tick, at: secs(60))
         s.reduce(.agents([session("a", .done, since: 61, at: 61)]), at: secs(61))
-        #expect(s.wings == .timerDone)
-        #expect(s.agentBadge == .done)
+        #expect(s.wings == [.timerDone, .agentAttention(session("a", .done, since: 61, at: 61), others: 0)])
         s.reduce(.pointerDown(onNotch), at: secs(62))
         #expect(s.page == .timer)
         #expect(s.agents.attention.count == 1)
+        #expect(s.agents.toReview.count == 1)
         s.reduce(.showPage(.agents), at: secs(63))
         #expect(s.agents.attention.isEmpty)
+        #expect(s.agents.toReview.isEmpty)
         s.reduce(.pointerDown(farAway), at: secs(64))
         #expect(s.layout == .dormant)
     }
@@ -319,7 +327,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         s.reduce(.agents([session("w", .working, since: 5), session("d", .done, since: 4), session("f", .failed, since: 3),
                           session("q", .question, since: 2), session("p", .permission, since: 6, at: 6)]), at: secs(6))
         #expect(s.agents.visible.map(\.id.session) == ["p", "q", "f", "d", "w"])
-        #expect(s.wings == .agentAttention(s.agents.visible[0], others: 3))
+        #expect(s.wings == [.agentAttention(s.agents.visible[0], others: 3)])
     }
 
     @Test func clickingARowSeesItClosesTheNotchAndAsksForFocusOnce() {
@@ -341,21 +349,20 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.page == .timer)
     }
 
-    /// The closed notch's priority: unseen timer Done, then agent attention, then the timer, then busy agents.
     @Test(arguments: [
-        (Timer.idle, Agents.none, nil as Expected?),
-        (.idle, .working, .agentsBusy),
-        (.idle, .attention, .agentAttention),
-        (.running, .none, .timer),
-        (.running, .working, .timer),
-        (.running, .attention, .agentAttention),
-        (.paused, .working, .timer),
-        (.doneUnseen, .none, .timerDone),
-        (.doneUnseen, .attention, .timerDone),
-        (.doneSeen, .working, .agentsBusy),
-        (.doneSeen, .attention, .agentAttention),
+        (Timer.idle, Agents.none, [] as [Expected]),
+        (.idle, .working, [.agentsBusy]),
+        (.idle, .attention, [.agentAttention]),
+        (.running, .none, [.timer]),
+        (.running, .working, [.timer, .agentsBusy]),
+        (.running, .attention, [.agentAttention, .timer]),
+        (.paused, .working, [.timer, .agentsBusy]),
+        (.doneUnseen, .none, [.timerDone]),
+        (.doneUnseen, .attention, [.timerDone, .agentAttention]),
+        (.doneSeen, .working, [.agentsBusy]),
+        (.doneSeen, .attention, [.agentAttention]),
     ])
-    func wingPriority(timer: Timer, agents: Agents, expected: Expected?) {
+    func wingsShowTimerAndAgents(timer: Timer, agents: Agents, expected: [Expected]) {
         var s = launched()
         let minute = TimerDuration(seconds: 60)!, hour = TimerDuration(seconds: 3600)!
         switch timer {
@@ -379,8 +386,6 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         case .attention: s.reduce(.agents([session("q", .question, since: 63, at: 63)]), at: secs(63))
         }
         #expect(s.wings.map(Expected.init) == expected)
-        let badge = s.agentBadge != nil
-        #expect(badge == ([.timer, .timerDone].contains(expected) && agents != .none))
     }
 
     enum Timer: CaseIterable, Sendable { case idle, running, paused, doneUnseen, doneSeen }
