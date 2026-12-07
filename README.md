@@ -42,11 +42,11 @@ What each agent can show:
 
 - Claude Code and Codex: working, needs permission, done, failed. Claude Code also shows when it asks a question or has a plan to review.
 - Cursor: working, done, failed. Cursor has no hook for a permission prompt, so a Cursor agent waiting on you reads as working.
-- Antigravity: working, done, failed. It has no hook for a permission prompt or for the session ending, so a closed session leaves after its process exits or its finished turn is seen.
+- Antigravity: working, done, failed. It has no hook for a permission prompt or for the session ending, so a closed session leaves when its process exits.
 
 `install` saves a backup of each file before changing it, and running it twice changes nothing. `Scripts/agent-hooks-live.sh` runs one short real turn in each installed agent with temporary hooks and checks what each one reported. Each hook runs `notched-agent`, which writes one local file per session to `~/Library/Application Support/Notched/agents`. The file includes the latest status and short excerpts of prompt or tool text when supplied by the hook.
 
-A finished turn stays until you have seen it in the open notch, or for an hour. An agent whose process has exited while it was working leaves at once.
+Opening the notch clears nothing. A finished turn stays until you clear it: the × on its row, Clear on the Completed group, or clicking the row to bring its app forward. The × on a waiting agent stops it pulsing in the closed notch but keeps its row until it moves on. A session whose agent is gone (its process exited, or the agent ended the session) leaves at once, whatever its status. A session with no recorded process leaves after six hours without a report.
 
 ## Requirements
 

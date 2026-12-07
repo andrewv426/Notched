@@ -23,9 +23,13 @@ public enum NotchEvent: Equatable, Sendable {
     /// The whole agent inbox as just read. A session missing from it is gone, so the same snapshot
     /// twice changes nothing.
     case agents([AgentSession])
-    /// A row on the Agents page was clicked: it counts as seen, the notch closes, and the agent's
-    /// app is asked to come forward.
+    /// A row on the Agents page was clicked: it counts as dismissed, the notch closes, and the
+    /// agent's app is asked to come forward.
     case agentActivated(AgentSessionID)
+    /// A row's clear button: a finished turn leaves, a needs-input status stops taking the wings.
+    case agentDismissed(AgentSessionID)
+    /// Clear on the Agents page's Completed group: every finished turn leaves.
+    case agentsFinishedCleared
     /// A chip in the open notch's top strip was clicked. The music page only while something plays.
     case showPage(PanelPage)
 
@@ -176,6 +180,10 @@ public struct NotchState: Equatable, Sendable {
         case .agentActivated(let id):
             agents.activate(id, at: now)
             surface.close()
+        case .agentDismissed(let id):
+            agents.dismiss(id)
+        case .agentsFinishedCleared:
+            agents.clearFinished()
         case .showPage(let p):
             if surface.isOpen, p != .music || media.nowPlaying != nil {
                 page = p
@@ -207,8 +215,6 @@ public struct NotchState: Equatable, Sendable {
             if page == .timer { countdown.acknowledge() }
         }
         if page == .music, media.nowPlaying == nil { page = .timer }
-        if surface.isOpen, page == .agents { agents.see() }
-        if wasOpen, !surface.isOpen { agents.clearSeen() }
     }
 
     // MARK: Projections the shell reconciles
