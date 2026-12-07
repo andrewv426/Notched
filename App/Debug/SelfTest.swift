@@ -273,6 +273,56 @@ enum SelfTest {
         _ = snapshot("15-music-live")
         controller.send(.pointerDown(farAway))
 
+        // MARK: Saving to a yt-rust playlist
+
+        guard let link = controller.link else {
+            check(false, "the controller has a yt-rust link")
+            finish(log: log, passed: passed, failed: failed, skipped: skipped, output: output)
+        }
+        controller.send(.pointerDown(onNotch))
+        controller.send(.playlist(.open))
+        check(link.count == 0, "Music, not yt-rust, plays: the save picker does not open")
+        controller.send(.pointerDown(farAway))
+
+        let ytRust = Player(bundleID: Player.ytRustBundleID, name: "yt-rust")
+        controller.send(.nowPlaying(NowPlaying(
+            player: ytRust,
+            track: Track(title: "Can I Call You Rose?", artist: "Thee Sacred Souls", duration: .seconds(190), artwork: art),
+            playback: .playing(elapsed: .seconds(30), instant: .now, rate: 1))))
+        controller.send(.pointerDown(onNotch))
+        check(state.page == .music, "yt-rust's song opens on the music page")
+        await pause(0.8)
+        _ = snapshot("16-ytrust-music-page")
+        controller.send(.playlist(.open))
+        check(link.lastCommand == .library && link.count == 1 && state.saving.step == .loading,
+              "the save chip asks yt-rust for its playlists once")
+        let chill = PlaylistChoice(id: "PLchill", title: "Chill")
+        let library = YtRustLibrary(
+            song: SavableSong(videoID: "dQw4w9WgXcQ", title: "Can I Call You Rose?", artists: ["Thee Sacred Souls"]),
+            playlists: [chill, PlaylistChoice(id: "PLgym", title: "Gym"), PlaylistChoice(id: "PLdrive", title: "Night Drive")])
+        controller.send(.playlistReply(link.count, .library(library)))
+        check(state.saving.step == .choosing(library), "yt-rust's playlists fill the picker")
+        await pause(0.6)
+        if let pixels = snapshot("17-playlist-picker") {
+            check(pixels.share(of: artColour, tolerance: 30) < 0.0005, "the picker covers the music page")
+            check(pixels.share(of: (255, 255, 255), tolerance: 40) > 0.002, "the picker shows the playlist names")
+        }
+        controller.send(.playlist(.choose(chill)))
+        check(link.lastCommand == .add(videoID: "dQw4w9WgXcQ", playlistID: "PLchill") && link.count == 2,
+              "choosing a playlist sends yt-rust's video id once")
+        controller.send(.playlistReply(link.count, .added))
+        check(state.saving.step == .saved(chill), "a confirmed add shows the song as saved")
+        await pause(0.6)
+        if let pixels = snapshot("18-playlist-saved") {
+            check(pixels.share(of: artColour, tolerance: 30) > 0.002, "the music page comes back after saving")
+        }
+        controller.send(.playlist(.open))
+        controller.send(.playlistReply(link.count, .failed(.signedOut)))
+        await pause(0.6)
+        _ = snapshot("19-playlist-signed-out")
+        controller.send(.pointerDown(farAway))
+        check(state.saving.step == .idle, "closing the notch closes the picker")
+
         controller.send(.nowPlaying(nil))
         check(state.layout == .music, "a moment of nothing playing does not empty the notch")
         check(await waitFor(4) { state.layout == .dormant && state.media.nowPlaying == nil },

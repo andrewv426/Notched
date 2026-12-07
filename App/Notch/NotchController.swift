@@ -34,6 +34,7 @@ struct ShellOptions {
 ///   wantsKeyFocus    → panel key status
 ///   nextDeadline     → alarm
 ///   media.request    → MediaSink
+///   saving.request   → YtRustLink (yt-rust's control socket)
 ///   layout           → SwiftUI, which observes `state` directly
 @MainActor
 @Observable
@@ -46,6 +47,7 @@ final class NotchController {
     @ObservationIgnored private let alarm = DeadlineAlarm()
     @ObservationIgnored let artwork = ArtworkCache()
     @ObservationIgnored private(set) var media: MediaSink?
+    @ObservationIgnored private(set) var link: YtRustLink?
     @ObservationIgnored private var mediaSource: AdapterSource?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
@@ -78,6 +80,9 @@ final class NotchController {
             ? AdapterSource(bundle: .main, artwork: artwork) { [weak self] in self?.send(.nowPlaying($0)) } : nil
         let volume = options.followsRealMedia ? SystemVolume { [weak self] in self?.send(.outputVolume($0)) } : nil
         media = MediaSink(source: source, volume: volume)
+        link = YtRustLink(path: options.followsRealMedia ? YtRustSocket.defaultPath : nil) { [weak self] id, reply in
+            self?.send(.playlistReply(id, reply))
+        }
         mediaSource = source
         reconcile(from: nil)
         source?.start()
@@ -118,6 +123,7 @@ final class NotchController {
         }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
         media?.reflect(state.media.request)
+        link?.reflect(state.saving.request)
 
         // The shape changed under a cursor that may not have moved: Esc or Return can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.

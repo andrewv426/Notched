@@ -260,6 +260,9 @@ private struct ExpandedPanel: View {
                     Text("minutes · ⏎").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.45))
                 } else {
                     HStack(spacing: 4) {
+                        if state.page == .music, let playing = state.media.nowPlaying, playing.player.savesToPlaylists {
+                            SaveChip(saving: state.saving, send: send)
+                        }
                         ForEach(state.pages.filter { $0 != state.page }, id: \.self) { page in
                             pageChip(page)
                         }
@@ -271,6 +274,8 @@ private struct ExpandedPanel: View {
 
             switch state.page {
             case .timer: timerPage
+            case .music where state.saving.isPicking:
+                PlaylistPicker(saving: state.saving, send: send)
             case .music: state.media.nowPlaying.map { MusicPage(nowPlaying: $0, volume: state.media.volume, artwork: artwork, send: send) }
             }
         }

@@ -7,6 +7,7 @@ A timer that lives in your MacBook's notch.
 - **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: a dot pulses in the wings until you open the notch.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows the artwork on the left and a moving waveform on the right. Click it for the music page: title, artist and the app it plays in, previous, play/pause and next, a bar to click or drag to seek, and a slider for the Mac's volume. A running or paused timer keeps the wings; music then sits behind the chips in the open notch's top strip. Paused music stays in the wings for 5 seconds.
+- **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
 

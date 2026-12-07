@@ -46,6 +46,7 @@ The title follows the commit format. Fill in the description from [the template]
 | Timer, phases, open/close, typing, music, wing priority, layout sizes, anything a rule decides | `Packages/NotchedKit/Sources/NotchedCore` | `NotchedCoreTests` |
 | Now-playing rules, the adapter's line format | `Packages/NotchedKit/Sources/NotchedCore/Media/` | `NotchedCoreTests` |
 | Running the adapter, CoreAudio volume, artwork | `App/Media/` | `Scripts/vm-selftest.sh` (live media check) |
+| yt-rust's control protocol and socket client | `Packages/NotchedKit/Sources/NotchedCore/Media/` (`YtRustWire`, `YtRustSocket`) | `NotchedCoreTests` |
 | The vendored adapter | `Vendor/MediaRemoteAdapter/`, only through `Scripts/vendor-mediaremote-adapter.sh` | `Scripts/vm-selftest.sh` |
 | The panel, mouse monitors, key presses, screen and wake observers | `App/Notch/NotchController.swift`, `NotchPanel.swift` | `App/Debug/SelfTest.swift` |
 | How it looks | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
