@@ -37,9 +37,21 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         return record
     }
 
+    /// A Claude Code hook as it arrives on stdin.
     private func event(_ name: String, tool: String? = nil, type: String? = nil, agent: String? = nil) -> HookInput {
-        HookInput(sessionID: "s1", event: name, cwd: "/Users/me/src/Notched", toolName: tool,
-                  notificationType: type, agentID: agent)
+        var json: [String: String] = ["session_id": "s1", "hook_event_name": name, "cwd": "/Users/me/src/Notched"]
+        json["tool_name"] = tool
+        json["notification_type"] = type
+        json["agent_id"] = agent
+        return HookInput.parse(try! JSONEncoder().encode(json), tool: .claude)!
+    }
+
+    private func parse(_ tool: AgentTool, _ json: String, event: String? = nil) -> HookInput? {
+        HookInput.parse(Data(json.utf8), tool: tool, event: event)
+    }
+
+    private func status(_ tool: AgentTool, _ json: String, event: String? = nil) -> AgentStatus? {
+        parse(tool, json, event: event).flatMap { HookMapping.next($0, previous: nil, context: context, wallNow: wall0) }?.status
     }
 
     @Test(arguments: [
@@ -57,16 +69,75 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         ("Stop", nil, nil, .done),
         ("StopFailure", nil, nil, .failed),
     ] as [(String, String?, String?, AgentStatus)])
-    func eachEventMapsToItsStatus(name: String, tool: String?, type: String?, status: AgentStatus) {
+    func eachClaudeEventMapsToItsStatus(name: String, tool: String?, type: String?, status: AgentStatus) {
         let record = HookMapping.next(event(name, tool: tool, type: type), previous: nil, context: context, wallNow: wall0)
         #expect(record?.status == status)
         #expect(record?.pid == 4242 && record?.host == "com.apple.Terminal" && record?.ended == false)
     }
 
     @Test func idleAndUnknownEventsWriteNothing() {
-        #expect(HookMapping.next(event("Notification", type: "idle_prompt"), previous: nil, context: context, wallNow: wall0) == nil)
-        #expect(HookMapping.next(event("SubagentStop"), previous: nil, context: context, wallNow: wall0) == nil)
+        #expect(parse(.claude, #"{"session_id":"s1","hook_event_name":"Notification","notification_type":"idle_prompt"}"#) == nil)
+        #expect(parse(.claude, #"{"session_id":"s1","hook_event_name":"SubagentStop"}"#) == nil)
         #expect(HookMapping.next(event("SessionEnd"), previous: nil, context: context, wallNow: wall0) == nil)
+    }
+
+    @Test func claudeCodeJSONIsRead() {
+        let json = #"{"session_id":"abc-123","transcript_path":"/x","cwd":"/r","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#
+        #expect(parse(.claude, json) == HookInput(sessionID: "abc-123", event: .toolStarted("Bash"), cwd: "/r"))
+    }
+
+    @Test(arguments: [
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"UserPromptSubmit","model":"gpt","turn_id":"t1","prompt":"hi"}"#, AgentStatus.working),
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#, .working),
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"PermissionRequest","tool_name":"Bash","tool_input":{"description":null}}"#, .permission),
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"PostToolUse","tool_name":"apply_patch","tool_response":"ok"}"#, .working),
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"Stop","stop_hook_active":false,"last_assistant_message":"Done."}"#, .done),
+        (#"{"session_id":"thr_1","cwd":"/r","hook_event_name":"Interrupt"}"#, .done),
+    ] as [(String, AgentStatus)])
+    func codexEventsMapToTheirStatus(json: String, status: AgentStatus) {
+        #expect(self.status(.codex, json) == status)
+        #expect(parse(.codex, json)?.cwd == "/r")
+    }
+
+    @Test(arguments: [
+        (#"{"conversation_id":"c-1","generation_id":"g","hook_event_name":"beforeSubmitPrompt","workspace_roots":["/w"],"prompt":"hi"}"#, AgentStatus.working),
+        (#"{"conversation_id":"c-1","session_id":"c-1","hook_event_name":"preToolUse","workspace_roots":["/w"],"tool_name":"Shell"}"#, .working),
+        (#"{"conversation_id":"c-1","hook_event_name":"postToolUse","workspace_roots":["/w"],"tool_name":"Read"}"#, .working),
+        (#"{"conversation_id":"c-1","hook_event_name":"stop","workspace_roots":["/w"],"status":"completed","loop_count":0}"#, .done),
+        (#"{"conversation_id":"c-1","hook_event_name":"stop","workspace_roots":["/w"],"status":"aborted","loop_count":0}"#, .done),
+        (#"{"conversation_id":"c-1","hook_event_name":"stop","workspace_roots":["/w"],"status":"error","loop_count":0}"#, .failed),
+    ] as [(String, AgentStatus)])
+    func cursorEventsMapToTheirStatus(json: String, status: AgentStatus) {
+        #expect(self.status(.cursor, json) == status)
+        #expect(parse(.cursor, json)?.sessionID == "c-1" && parse(.cursor, json)?.cwd == "/w")
+    }
+
+    @Test(arguments: [
+        (#"{"conversationId":"a-1","hookEventName":"PreInvocation","cwd":"/a","invocationNum":1}"#, AgentStatus.working),
+        (#"{"conversationId":"a-1","hookEventName":"PostToolUse","cwd":"/a","toolCall":{"id":"1","name":"run_command","args":{}}}"#, .working),
+        (#"{"conversationId":"a-1","hookEventName":"Stop","cwd":"/a","terminationReason":"NO_TOOL_CALL","fullyIdle":true}"#, .done),
+        (#"{"conversationId":"a-1","hookEventName":"Stop","cwd":"/a","terminationReason":"USER_CANCELED"}"#, .done),
+        (#"{"conversationId":"a-1","hookEventName":"Stop","cwd":"/a","terminationReason":"ERROR","error":"quota"}"#, .failed),
+    ] as [(String, AgentStatus)])
+    func antigravityEventsMapToTheirStatus(json: String, status: AgentStatus) {
+        #expect(self.status(.antigravity, json) == status)
+    }
+
+    @Test func antigravityToolNamesAndTheEventFromTheCommandLine() {
+        let post = parse(.antigravity, #"{"conversationId":"a-1","workspacePaths":["/a"],"toolCall":{"name":"edit_file"}}"#,
+                         event: "PostToolUse")
+        #expect(post == HookInput(sessionID: "a-1", event: .toolFinished("edit_file"), cwd: "/a"))
+        #expect(parse(.antigravity, #"{"conversationId":"a-1"}"#) == nil)
+    }
+
+    @Test func aPayloadWithoutASessionOrFromTheWrongAgentWritesNothing() {
+        #expect(parse(.codex, #"{"hook_event_name":"Stop"}"#) == nil)
+        #expect(parse(.cursor, #"{"session_id":"s","hook_event_name":"Stop"}"#) == nil)
+        #expect(parse(.claude, "not json") == nil)
+    }
+
+    @Test func onlyCodexAndAntigravityGetAReply() {
+        #expect(AgentTool.allCases.filter { $0.hookReply != nil } == [.codex, .antigravity])
     }
 
     @Test func repeatingAStatusKeepsWhenItBegan() {
@@ -103,12 +174,6 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     @Test func aNewPromptAfterTheProcessEndedIsAliveAgain() {
         let r = run([event("Stop"), event("SessionEnd"), event("UserPromptSubmit")])
         #expect(r?.status == .working && r?.ended == false)
-    }
-
-    @Test func theHookPayloadDecodesFromClaudeCodeJSON() throws {
-        let json = #"{"session_id":"abc-123","transcript_path":"/x","cwd":"/r","hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"}}"#
-        let input = try JSONDecoder().decode(HookInput.self, from: Data(json.utf8))
-        #expect(input == HookInput(sessionID: "abc-123", event: "PreToolUse", cwd: "/r", toolName: "Bash"))
     }
 
     @Test func onlySafeSessionIdsBecomeFileNames() {

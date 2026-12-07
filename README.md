@@ -6,7 +6,7 @@ A timer that lives in your MacBook's notch.
 - **Glance while it runs.** Closed, the notch grows thin wings: a progress ring on the left, the time left on the right.
 - **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: a dot pulses in the wings until you open the notch.
-- **Coding agents.** With the Claude Code hooks installed (below), the notch shows your agents. While they work and nothing else is showing, narrow wings show a spinner and a count. When one finishes or needs your input, the wings pulse with the project's name until you have seen it. Click the notch for the list, and click a row to bring that agent's app to the front. A running timer keeps its wings, and agents show as a dot on them.
+- **Coding agents.** With the hooks installed (below), the notch shows your Claude Code, Codex, Cursor and Antigravity agents. While they work and nothing else is showing, narrow wings show a spinner and a count. When one finishes or needs your input, the wings pulse with the project's name until you have seen it. Click the notch for the list, and click a row to bring that agent's app to the front. A running timer keeps its wings, and agents show as a dot on them.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows the artwork on the left and a moving waveform on the right. Click it for the music page: title, artist and the app it plays in, previous, play/pause and next, a bar to click or drag to seek, and a slider for the Mac's volume. A running or paused timer keeps the wings; music then sits behind the chips in the open notch's top strip. Paused music stays in the wings for 5 seconds.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
@@ -17,15 +17,34 @@ Notched reads what is playing through [mediaremote-adapter](https://github.com/u
 
 ## Show coding agents
 
-Notched learns what Claude Code is doing from its hooks. That covers the `claude` CLI in any terminal and Claude Code inside T3 Code. Install Notched first, then:
+Notched learns what each agent is doing from the agent's own hooks. Each agent reads its hooks from a file in your home folder, so they work wherever the agent runs: in a terminal, in its own app, or in T3 Code.
+
+| Agent | Where it runs | Hooks file |
+|---|---|---|
+| Claude Code | `claude`, T3 Code | `~/.claude/settings.json` |
+| Codex | `codex`, the ChatGPT app, T3 Code | `~/.codex/hooks.json` |
+| Cursor | the Cursor editor, `cursor-agent`, T3 Code | `~/.cursor/hooks.json` |
+| Antigravity | the Antigravity editor, `agy`, T3 Code | `~/.gemini/config/hooks.json` |
+
+Install Notched first, then:
 
 ```bash
 Scripts/agent-hooks.sh print       # show the hooks; changes nothing
-Scripts/agent-hooks.sh install     # copy the helper to ~/Library/Application Support/Notched/bin and add the hooks to ~/.claude/settings.json
-Scripts/agent-hooks.sh uninstall   # remove exactly those hooks and the helper
+Scripts/agent-hooks.sh install     # copy the helper to ~/Library/Application Support/Notched/bin and add the hooks for every agent you have
+Scripts/agent-hooks.sh uninstall   # remove exactly those hooks, and the helper
 ```
 
-`install` saves a backup of `settings.json` before changing it, and running it twice changes nothing. Each hook runs `notched-agent`, which writes one small file per session to `~/Library/Application Support/Notched/agents` in about 5 ms and always exits 0, so a hook can never slow down or fail a turn, even when Notched is not running. Nothing is sent anywhere, and the agent's messages are not stored.
+Name agents to limit it, as in `Scripts/agent-hooks.sh install codex cursor`. With none named, it covers every agent whose folder exists (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`).
+
+Codex runs a new hook only after you have reviewed it. After installing, start `codex`, type `/hooks`, and trust the Notched entries. The ChatGPT app and T3 Code then run them too.
+
+What each agent can show:
+
+- Claude Code and Codex: working, needs permission, done, failed. Claude Code also shows when it asks a question or has a plan to review.
+- Cursor: working, done, failed. Cursor has no hook for a permission prompt, so a Cursor agent waiting on you reads as working.
+- Antigravity: working, done, failed. It has no hook for a permission prompt or for the session ending, so a closed session leaves after its process exits or its finished turn is seen.
+
+`install` saves a backup of each file before changing it, and running it twice changes nothing. `Scripts/agent-hooks-live.sh` checks the hooks against the agents themselves: it runs one short real turn in each installed agent, with the hooks in a temporary folder instead of yours, and checks what each one reported. Each hook runs `notched-agent`, which writes one small file per session to `~/Library/Application Support/Notched/agents` in a few milliseconds and always exits 0, so a hook can never slow down or fail a turn, even when Notched is not running. Nothing is sent anywhere, and the agent's messages are not stored.
 
 A finished turn stays until you have seen it in the open notch, or for an hour. An agent whose process has exited while it was working leaves at once.
 
@@ -63,7 +82,7 @@ Packages/NotchedKit/
   Sources/NotchedCore/      every rule: countdown, phases, opening, typing, agents, music, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
-Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, fixture-player/
+Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
 docs/architecture.md        how the pieces fit, and why
 ```
 

@@ -209,12 +209,12 @@ enum SelfTest {
         check(inbox.directory.path.hasPrefix(output.path), "the self-test reads its own agent inbox, not the user's")
         check(state.agents.visible.isEmpty, "the test inbox starts empty")
         func record(_ session: String, _ status: AgentStatus, project: String, tool: String? = "Bash",
-                    process: AgentProcess.Info? = me) {
+                    agent: AgentTool = .claude, host: String = "com.apple.Terminal", process: AgentProcess.Info? = me) {
             let now = Date().timeIntervalSince1970
-            let r = AgentRecord(tool: .claude, session: session, cwd: "/Users/test/src/\(project)", status: status,
+            let r = AgentRecord(tool: agent, session: session, cwd: "/Users/test/src/\(project)", status: status,
                                 toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
-                                pidStart: process?.start, host: "com.apple.Terminal")
-            guard let name = AgentRecord.fileName(tool: .claude, session: session),
+                                pidStart: process?.start, host: host)
+            guard let name = AgentRecord.fileName(tool: agent, session: session),
                   let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
             do { try data.write(to: inbox.directory.appendingPathComponent(name), options: .atomic) } catch {
                 check(false, "write \(session): \(error.localizedDescription)")
@@ -231,7 +231,7 @@ enum SelfTest {
         }
 
         record("busy-1", .working, project: "flotion")
-        record("busy-2", .working, project: "arcx")
+        record("busy-2", .working, project: "arcx", tool: "apply_patch", agent: .codex, host: "com.t3tools.t3code")
         check(await waitFor { state.layout == .peek && state.wings == .agentsBusy(count: 2) },
               "two working agents grow the narrow busy wings")
         await pause(0.8)
@@ -260,6 +260,7 @@ enum SelfTest {
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
         check(state.agents.attention.isEmpty, "opening the Agents page sees what it shows")
+        check(visible("busy-2")?.id.tool == .codex, "a Codex session is listed beside Claude Code's")
         check(state.agents.visible.map(\.id.session) == ["ask", "busy-1", "busy-2"] ||
               state.agents.visible.map(\.id.session) == ["ask", "busy-2", "busy-1"],
               "the list puts needs-input first, got \(state.agents.visible.map(\.id.session))")
@@ -294,7 +295,7 @@ enum SelfTest {
         if let pixels = snapshot("11-timer-with-agents") {
             check(pixels.share(of: colour(.permission), tolerance: 40) > 0.00005, "the badge dot is drawn")
         }
-        record("busy-2", .question, project: "arcx", tool: "AskUserQuestion")
+        record("busy-2", .question, project: "arcx", tool: nil, agent: .codex, host: "com.t3tools.t3code")
         check(await waitFor { state.layout == .callout }, "a new question outranks the running timer")
         controller.send(.timer(.reset))
 
@@ -313,10 +314,10 @@ enum SelfTest {
         }
 
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/notched-agent")
-        func hook(_ json: String) -> (status: Int32, stdout: Data, seconds: Double)? {
+        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
             let p = Process()
             p.executableURL = helper
-            p.arguments = ["hook", "claude"]
+            p.arguments = ["hook", agent.rawValue] + (event.map { [$0] } ?? [])
             p.environment = [AgentInboxPath.environmentKey: inbox.directory.path]
             let input = Pipe(), out = Pipe()
             p.standardInput = input
@@ -336,6 +337,20 @@ enum SelfTest {
               "the helper's Stop event shows the turn as done")
         let junk = hook("not json")
         check(junk?.status == 0 && junk?.stdout.isEmpty == true, "a malformed payload still exits 0 silently")
+
+        let codex = hook(#"{"session_id":"helper-codex","cwd":"/tmp/codex-project","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#, .codex)
+        check(codex?.status == 0 && codex?.stdout == Data("{}".utf8), "for Codex the helper replies {} so the hook decides nothing")
+        check(await waitFor { visible("helper-codex")?.status == .permission && visible("helper-codex")?.id.tool == .codex },
+              "a Codex permission request lists the session as asking")
+        _ = hook(#"{"conversation_id":"helper-cursor","hook_event_name":"beforeSubmitPrompt","workspace_roots":["/tmp/cursor-project"]}"#, .cursor)
+        _ = hook(#"{"conversation_id":"helper-cursor","hook_event_name":"stop","status":"error","workspace_roots":["/tmp/cursor-project"]}"#, .cursor)
+        check(await waitFor { visible("helper-cursor")?.status == .failed && visible("helper-cursor")?.project == "cursor-project" },
+              "a Cursor stop with status error shows the turn as failed")
+        let agy = hook(#"{"conversationId":"helper-agy","cwd":"/tmp/agy-project","toolCall":{"name":"run_command"}}"#,
+                       .antigravity, event: "PostToolUse")
+        check(agy?.status == 0 && agy?.stdout == Data("{}".utf8), "for Antigravity the helper replies {}")
+        check(await waitFor { visible("helper-agy")?.status == .working && visible("helper-agy")?.toolName == "run_command" },
+              "an Antigravity tool call, named on the command line, lists the session as working")
         var timings: [Double] = []
         for _ in 0..<30 {
             if let run = hook(#"{"session_id":"helper-perf","hook_event_name":"PostToolUse","tool_name":"Read"}"#) {

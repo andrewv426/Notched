@@ -689,7 +689,7 @@ private struct AgentRow: View {
                     .foregroundStyle(session.status == .working ? .white.opacity(0.5) : session.status.color)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                Text(session.elapsed(at: now))
+                Text("\(session.id.tool.name) · \(session.elapsed(at: now))")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
                     .foregroundStyle(.white.opacity(0.4))
             }

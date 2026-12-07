@@ -1,8 +1,36 @@
 import Foundation
 
-/// The coding agent a session belongs to. Hooks name it on the command line (`notched-agent hook claude`).
-public enum AgentTool: String, Codable, Hashable, Sendable {
+/// The coding agent a session belongs to. Hooks name it on the command line (`notched-agent hook codex`).
+/// Each one reads its hooks from its own config in the home folder, so they fire the same whether
+/// the agent runs in a terminal, its own app, or T3 Code.
+public enum AgentTool: String, Codable, Hashable, Sendable, CaseIterable {
+    /// Claude Code: `~/.claude/settings.json`.
     case claude
+    /// Codex, from the CLI, the ChatGPT app or T3 Code: `~/.codex/hooks.json`.
+    case codex
+    /// Cursor's agent, in the editor or `cursor-agent`: `~/.cursor/hooks.json`.
+    case cursor
+    /// Antigravity, in the editor or `agy`: `~/.gemini/config/hooks.json`.
+    case antigravity
+
+    public var name: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .codex: "Codex"
+        case .cursor: "Cursor"
+        case .antigravity: "Antigravity"
+        }
+    }
+
+    /// What the helper prints so the agent reads the hook as a no-op. Codex expects JSON from a Stop
+    /// hook, and Antigravity reads its hooks' stdout as a decision; `{}` decides nothing for either.
+    /// Claude Code and Cursor take empty output as "carry on".
+    public var hookReply: String? {
+        switch self {
+        case .codex, .antigravity: "{}"
+        case .claude, .cursor: nil
+        }
+    }
 }
 
 /// What a session is doing, as its hooks last reported it.

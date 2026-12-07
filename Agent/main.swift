@@ -1,17 +1,19 @@
 import Foundation
 import NotchedCore
 
-// notched-agent hook <tool>
+// notched-agent hook <tool> [event]
 //
-// Run by an agent's hook with the hook's JSON on stdin. Writes the session's record into the inbox
-// with an atomic rename, and never blocks on Notched. It always exits 0 and prints nothing, so a
-// broken install or a missing inbox can never slow an agent down or fail its turn.
+// Run by an agent's hook with the hook's JSON on stdin. `tool` is claude, codex, cursor or antigravity;
+// `event` names the hook for agents whose payload may not. Writes the session's record into the inbox
+// with an atomic rename, and never blocks on Notched. It always exits 0 and prints only the agent's
+// no-op reply, so a broken install or a missing inbox can never slow an agent down or change a turn.
 
 let arguments = CommandLine.arguments
-guard arguments.count == 3, arguments[1] == "hook", let tool = AgentTool(rawValue: arguments[2]) else { exit(0) }
+guard (3...4).contains(arguments.count), arguments[1] == "hook", let tool = AgentTool(rawValue: arguments[2]) else { exit(0) }
+if let reply = tool.hookReply { FileHandle.standardOutput.write(Data(reply.utf8)) }
 
 let payload = FileHandle.standardInput.readDataToEndOfFile()
-guard let input = try? JSONDecoder().decode(HookInput.self, from: payload),
+guard let input = HookInput.parse(payload, tool: tool, event: arguments.count == 4 ? arguments[3] : nil),
       let name = AgentRecord.fileName(tool: tool, session: input.sessionID) else { exit(0) }
 
 let environment = ProcessInfo.processInfo.environment

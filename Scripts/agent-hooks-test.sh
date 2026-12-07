@@ -8,8 +8,12 @@ T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"
 export NOTCHED_CLAUDE_SETTINGS="$T/claude/settings.json"
+export NOTCHED_CODEX_HOOKS="$T/codex/hooks.json"
+export NOTCHED_CURSOR_HOOKS="$T/cursor/hooks.json"
+export NOTCHED_ANTIGRAVITY_HOOKS="$T/gemini/config/hooks.json"
 export NOTCHED_SUPPORT_DIR="$T/support"
 export NOTCHED_APP="$T/Notched.app"
+unset CODEX_HOME
 mkdir -p "$HOME" "$NOTCHED_APP/Contents/Helpers"
 printf '#!/bin/sh\necho "$@" >> "%s/helper-calls"\n' "$T" >"$NOTCHED_APP/Contents/Helpers/notched-agent"
 chmod 755 "$NOTCHED_APP/Contents/Helpers/notched-agent"
@@ -18,28 +22,36 @@ HOOKS=Scripts/agent-hooks.sh
 passed=0
 ok() { echo "ok   $1"; passed=$((passed + 1)); }
 fail() { echo "FAIL $1"; exit 1; }
-events() { jq -r '.hooks | keys_unsorted | join(",")' "$NOTCHED_CLAUDE_SETTINGS"; }
-ours() { jq '[.hooks[][] | select(any(.hooks[]; .command | contains("Notched/bin/notched-agent")))] | length' "$NOTCHED_CLAUDE_SETTINGS"; }
-backups() { ls "$NOTCHED_CLAUDE_SETTINGS".notched-backup-* 2>/dev/null | wc -l | tr -d ' '; }
+print() { $HOOKS print "$1" | grep -v '^#'; }
+events() { jq -r '.hooks | keys_unsorted | join(",")' "$1"; }
+ours() { jq '[.hooks[][] | select(any(.hooks[]; .command | contains("Notched/bin/notched-agent")))] | length' "$1"; }
+backups() { ls "$1".notched-backup-* 2>/dev/null | wc -l | tr -d ' '; }
 
-$HOOKS install >/dev/null
-[[ $(ours) == 9 ]] || fail "install into a missing settings file adds 9 hook entries, got $(ours)"
-[[ $(events) == "UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,PostToolUseFailure,Notification,Stop,StopFailure,SessionEnd" ]] \
-  || fail "the events are the snippet's, got $(events)"
+# No agent folder exists yet.
+if $HOOKS install >/dev/null 2>&1; then fail "install with no agent folder fails"; fi
+[[ ! -e $T/claude && ! -e $T/codex ]] || fail "and creates nothing"
+ok "install finds no agent and changes nothing"
+
+# Claude Code
+C=$NOTCHED_CLAUDE_SETTINGS
+$HOOKS install claude >/dev/null
+[[ $(ours "$C") == 9 ]] || fail "install into a missing settings file adds 9 hook entries, got $(ours "$C")"
+[[ $(events "$C") == "UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,PostToolUseFailure,Notification,Stop,StopFailure,SessionEnd" ]] \
+  || fail "the events are the snippet's, got $(events "$C")"
 ok "install creates settings.json with one entry per event"
 [[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper is copied to the stable path"
 ok "install copies the helper to the stable path"
-[[ $(jq -S . "$NOTCHED_CLAUDE_SETTINGS") == "$($HOOKS print | jq -S .)" ]] || fail "print matches what install writes"
+[[ $(jq -S . "$C") == "$(print claude | jq -S .)" ]] || fail "print matches what install writes"
 ok "print shows exactly what install writes"
 
-before=$(shasum "$NOTCHED_CLAUDE_SETTINGS")
-[[ $($HOOKS install) == *"settings unchanged"* ]] || fail "a second install reports no change"
-[[ $(shasum "$NOTCHED_CLAUDE_SETTINGS") == "$before" && $(ours) == 9 && $(backups) == 0 ]] \
+before=$(shasum "$C")
+[[ $($HOOKS install claude) == *"unchanged"* ]] || fail "a second install reports no change"
+[[ $(shasum "$C") == "$before" && $(ours "$C") == 9 && $(backups "$C") == 0 ]] \
   || fail "a second install leaves the file byte-identical, with no backup"
 ok "install is idempotent"
 
-rm -f "$NOTCHED_CLAUDE_SETTINGS"
-cat >"$NOTCHED_CLAUDE_SETTINGS" <<'JSON'
+rm -f "$C"
+cat >"$C" <<'JSON'
 {
   "model": "opus",
   "permissions": { "allow": ["Bash(ls:*)"] },
@@ -50,45 +62,120 @@ cat >"$NOTCHED_CLAUDE_SETTINGS" <<'JSON'
   "enabledPlugins": { "pstack@open-pstack": true }
 }
 JSON
-original=$(jq . "$NOTCHED_CLAUDE_SETTINGS")
-$HOOKS install >/dev/null
-[[ $(ours) == 9 ]] || fail "install beside other hooks adds 9 entries"
-[[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$NOTCHED_CLAUDE_SETTINGS") == "say done" \
-   && $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$NOTCHED_CLAUDE_SETTINGS") == "./guard.sh" ]] \
+original=$(jq . "$C")
+$HOOKS install claude >/dev/null
+[[ $(ours "$C") == 9 ]] || fail "install beside other hooks adds 9 entries"
+[[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$C") == "say done" \
+   && $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$C") == "./guard.sh" ]] \
   || fail "the user's own hooks stay first"
-[[ $(jq -r 'keys_unsorted | join(",")' "$NOTCHED_CLAUDE_SETTINGS") == "model,permissions,hooks,enabledPlugins" \
-   && $(jq -c .permissions "$NOTCHED_CLAUDE_SETTINGS") == '{"allow":["Bash(ls:*)"]}' ]] \
+[[ $(jq -r 'keys_unsorted | join(",")' "$C") == "model,permissions,hooks,enabledPlugins" \
+   && $(jq -c .permissions "$C") == '{"allow":["Bash(ls:*)"]}' ]] \
   || fail "every other key is kept, in order"
-[[ $(backups) == 1 ]] || fail "changing an existing file saves one backup"
+[[ $(backups "$C") == 1 ]] || fail "changing an existing file saves one backup"
 ok "install keeps the user's hooks and settings, and backs the file up"
-$HOOKS install >/dev/null
-[[ $(ours) == 9 && $(backups) == 1 ]] || fail "reinstalling beside other hooks changes nothing"
+$HOOKS install claude >/dev/null
+[[ $(ours "$C") == 9 && $(backups "$C") == 1 ]] || fail "reinstalling beside other hooks changes nothing"
 ok "install beside other hooks is idempotent"
 
-$HOOKS uninstall >/dev/null
-[[ $(jq . "$NOTCHED_CLAUDE_SETTINGS") == "$original" ]] || fail "uninstall restores the original settings exactly"
-[[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "uninstall removes the helper"
+$HOOKS uninstall claude >/dev/null
+[[ $(jq . "$C") == "$original" ]] || fail "uninstall restores the original settings exactly"
+[[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "uninstall removes the helper once nothing uses it"
 ok "uninstall removes exactly our entries and the helper"
-[[ $($HOOKS uninstall) == *"settings unchanged"* ]] || fail "a second uninstall changes nothing"
+[[ $($HOOKS uninstall claude) == *"unchanged"* ]] || fail "a second uninstall changes nothing"
 ok "uninstall is idempotent"
 
-rm -f "$NOTCHED_CLAUDE_SETTINGS"
-$HOOKS uninstall >/dev/null
-[[ ! -e $NOTCHED_CLAUDE_SETTINGS ]] || fail "uninstall never creates a settings file"
+rm -f "$C"
+$HOOKS uninstall claude >/dev/null
+[[ ! -e $C ]] || fail "uninstall never creates a settings file"
 ok "uninstall with no settings file creates none"
 
-echo '{ not json' >"$NOTCHED_CLAUDE_SETTINGS"
-if $HOOKS install >/dev/null 2>&1; then fail "install refuses a settings file that is not JSON"; fi
-[[ $(cat "$NOTCHED_CLAUDE_SETTINGS") == '{ not json' ]] || fail "a broken settings file is left untouched"
+echo '{ not json' >"$C"
+if $HOOKS install claude >/dev/null 2>&1; then fail "install refuses a settings file that is not JSON"; fi
+[[ $(cat "$C") == '{ not json' ]] || fail "a broken settings file is left untouched"
 ok "install leaves a broken settings file alone and fails"
+rm -f "$C"
 
-command=$($HOOKS print | jq -r '.hooks.Stop[0].hooks[0].command')
-out=$(sh -c "$command" 2>&1); status=$?
-[[ $status -eq 0 && -z $out ]] || fail "with no helper installed the hook exits 0 silently"
+# Codex: the same nesting as Claude Code, in its own file.
+X=$NOTCHED_CODEX_HOOKS
+mkdir -p "$T/codex"
+cat >"$X" <<'JSON'
+{ "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "notify-send done" }] }] } }
+JSON
+original=$(jq . "$X")
+out=$($HOOKS install codex)
+[[ $(ours "$X") == 7 ]] || fail "install adds 7 Codex hook entries, got $(ours "$X")"
+[[ $(events "$X") == "Stop,UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,Interrupt,SessionEnd" ]] \
+  || fail "the Codex events are the snippet's, got $(events "$X")"
+[[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$X") == "notify-send done" ]] || fail "the user's Codex hook stays first"
+[[ $(jq '.hooks.SessionEnd[0].hooks[0].timeout' "$X") == 3 ]] || fail "SessionEnd stays within Codex's 3 s cap"
+[[ $out == *"/hooks"* ]] || fail "install tells the user to trust the hooks in Codex"
+ok "install merges the Codex hooks and says how to trust them"
+[[ $($HOOKS install codex) == *"unchanged"* ]] || fail "a second Codex install changes nothing"
+$HOOKS uninstall codex >/dev/null
+[[ $(jq . "$X") == "$original" ]] || fail "uninstall restores the Codex file exactly"
+ok "Codex install is idempotent and uninstall restores the file"
+
+# Cursor: commands listed directly under each event, with a version.
+U=$NOTCHED_CURSOR_HOOKS
+mkdir -p "$T/cursor"
+cat >"$U" <<'JSON'
+{ "version": 1, "hooks": { "afterFileEdit": [{ "command": "./format.sh" }], "stop": [{ "command": "./audit.sh" }] } }
+JSON
+original=$(jq . "$U")
+$HOOKS install cursor >/dev/null
+[[ $(jq '[.hooks[][] | select(.command | contains("Notched/bin/notched-agent"))] | length' "$U") == 6 ]] \
+  || fail "install adds 6 Cursor hook entries"
+[[ $(jq -r '.hooks.stop[0].command' "$U") == "./audit.sh" && $(jq -r '.hooks.afterFileEdit[0].command' "$U") == "./format.sh" ]] \
+  || fail "the user's Cursor hooks are kept, first"
+[[ $(jq .version "$U") == 1 ]] || fail "the Cursor file keeps version 1"
+ok "install merges the Cursor hooks beside the user's"
+[[ $($HOOKS install cursor) == *"unchanged"* ]] || fail "a second Cursor install changes nothing"
+$HOOKS uninstall cursor >/dev/null
+[[ $(jq . "$U") == "$original" ]] || fail "uninstall restores the Cursor file exactly"
+ok "Cursor install is idempotent and uninstall restores the file"
+
+# Antigravity: one named bundle beside the user's.
+A=$NOTCHED_ANTIGRAVITY_HOOKS
+mkdir -p "$T/gemini/config"
+cat >"$A" <<'JSON'
+{ "quota-guard": { "PreToolUse": [{ "matcher": "run_command", "hooks": [{ "type": "command", "command": "/x/guard.sh" }] }] } }
+JSON
+original=$(jq . "$A")
+$HOOKS install antigravity >/dev/null
+[[ $(jq -r 'keys_unsorted | join(",")' "$A") == "quota-guard,notched" ]] || fail "install adds one notched bundle after the user's"
+[[ $(jq -r '.notched | keys_unsorted | join(",")' "$A") == "PreInvocation,PostToolUse,Stop" ]] \
+  || fail "the bundle has PreInvocation, PostToolUse and Stop, and no PreToolUse"
+ok "install adds the Antigravity bundle and leaves PreToolUse alone"
+[[ $($HOOKS install antigravity) == *"unchanged"* ]] || fail "a second Antigravity install changes nothing"
+$HOOKS uninstall antigravity >/dev/null
+[[ $(jq . "$A") == "$original" ]] || fail "uninstall restores the Antigravity file exactly"
+ok "Antigravity install is idempotent and uninstall restores the file"
+
+# With no agent named, every agent whose folder exists, and nothing else.
+rm -rf "$T/cursor" "$T/claude"
+out=$($HOOKS install)
+[[ $out == *"$X"* && $out == *"$A"* && ! -e $T/cursor && ! -e $T/claude ]] \
+  || fail "install with no agent named covers the agents whose folders exist, got: $out"
+ok "install with no agent named finds the installed agents"
+$HOOKS uninstall codex >/dev/null
+[[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper stays while Antigravity still uses it"
+$HOOKS uninstall >/dev/null
+[[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper goes with the last agent"
+ok "the helper stays until no agent uses it"
+
+# The hook commands, run the way each agent runs them (through sh).
+run() { sh -c "$1" </dev/null 2>&1; }
+claude=$(print claude | jq -r '.hooks.Stop[0].hooks[0].command')
+codex=$(print codex | jq -r '.hooks.Stop[0].hooks[0].command')
+agy=$(print antigravity | jq -r '.notched.Stop[0].command')
+[[ -z $(run "$claude") ]] || fail "without the helper the Claude Code hook exits 0 silently"
+[[ $(run "$codex") == "{}" && $(run "$agy") == "{}" ]] || fail "without the helper Codex and Antigravity hooks still print {}"
+ok "without the helper every hook is a no-op"
 mkdir -p "$HOME/Library/Application Support/Notched/bin"
 cp "$NOTCHED_APP/Contents/Helpers/notched-agent" "$HOME/Library/Application Support/Notched/bin/"
-sh -c "$command"
-[[ $(cat "$T/helper-calls") == "hook claude" ]] || fail "the hook command runs the helper with 'hook claude'"
-ok "the hook command is a no-op without the helper and runs it when installed"
+run "$claude" >/dev/null; run "$codex" >/dev/null; run "$agy" >/dev/null
+[[ $(cat "$T/helper-calls") == $'hook claude\nhook codex\nhook antigravity Stop' ]] \
+  || fail "each hook runs the helper with its agent (and Antigravity's event), got: $(cat "$T/helper-calls")"
+ok "each hook runs the helper with its agent's name"
 
 echo "agent-hooks: $passed checks passed"
