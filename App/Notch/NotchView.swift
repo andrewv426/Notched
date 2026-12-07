@@ -734,16 +734,27 @@ private struct AgentList: View {
                             if index > 0 {
                                 Divider().overlay(.white.opacity(0.12)).padding(.vertical, 5)
                             }
-                            Text(title)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.52))
-                                .padding(.horizontal, 8)
-                                .padding(.top, 4)
-                                .accessibilityAddTraits(.isHeader)
-                            ForEach(rows) { session in
-                                AgentRow(session: session, now: .now) {
-                                    send(.agentActivated(session.id))
+                            HStack {
+                                Text(title)
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.52))
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                if rows.first?.status.isFinished == true {
+                                    Button("Clear") { send(.agentsFinishedCleared) }
+                                        .buttonStyle(.plain)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.6))
+                                        .help("Clear every completed turn")
                                 }
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.top, 4)
+                            ForEach(rows) { session in
+                                AgentRow(session: session, now: .now,
+                                         dismissable: session.status != .working && !state.agents.isDismissed(session),
+                                         open: { send(.agentActivated(session.id)) },
+                                         dismiss: { send(.agentDismissed(session.id)) })
                             }
                         }
                     }
@@ -763,10 +774,31 @@ private struct AgentList: View {
 private struct AgentRow: View {
     let session: AgentSession
     let now: Instant
-    let action: () -> Void
+    let dismissable: Bool
+    let open: () -> Void
+    let dismiss: () -> Void
 
     var body: some View {
-        Button(action: action) {
+        HStack(spacing: 4) {
+            row
+            if dismissable {
+                Button(action: dismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(width: 20, height: 20)
+                        .background(.white.opacity(0.1), in: Circle())
+                        .contentShape(Circle())
+                }
+                .buttonStyle(PressScale())
+                .help("Clear this notification")
+                .padding(.trailing, 6)
+            }
+        }
+    }
+
+    private var row: some View {
+        Button(action: open) {
             HStack(spacing: 10) {
                 ZStack {
                     Circle().fill(session.status.color)

@@ -214,8 +214,9 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 
     @Test func garbageIsWhatCanNeverShowAgain() {
-        #expect(!record(.done, since: 0).isGarbage(liveness: .exited, wallNow: wall0 + 3599))
-        #expect(record(.done, since: 0).isGarbage(liveness: .alive, wallNow: wall0 + 3600))
+        #expect(record(.done, since: 0).isGarbage(liveness: .exited, wallNow: wall0))
+        #expect(!record(.done, since: 0).isGarbage(liveness: .alive, wallNow: wall0 + 100_000))
+        #expect(record(.failed, since: 0).isGarbage(liveness: .untracked, wallNow: wall0 + 6 * 3600))
         #expect(record(.working, since: 0).isGarbage(liveness: .exited, wallNow: wall0))
         #expect(record(.permission, since: 0, ended: true).isGarbage(liveness: .alive, wallNow: wall0))
         #expect(!record(.working, since: 0).isGarbage(liveness: .alive, wallNow: wall0 + 100_000))
@@ -237,67 +238,67 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.layout == .dormant)
     }
 
-    @Test func doneStaysUntilSeenAndLeavesWhenTheNotchCloses() {
+    @Test func doneStaysThroughOpeningTheNotchUntilDismissed() {
         var s = launched()
         s.reduce(.agents([session("a", .working)]), at: secs(1))
         s.reduce(.agents([session("a", .done, since: 60, at: 60)]), at: secs(60))
         #expect(s.layout == .callout)
         guard case .agentAttention(let top, others: 0) = s.wings.first else { Issue.record("\(s.wings)"); return }
         #expect(top.id == id("a") && top.project == "Notched")
-        s.reduce(.tick, at: secs(600))
-        #expect(s.layout == .callout)
 
         s.reduce(.pointerDown(onNotch), at: secs(700))
         #expect(s.page == .agents)
-        #expect(s.agents.attention.isEmpty)
-        #expect(s.agents.visible.map(\.id) == [id("a")])
+        #expect(s.agents.attention.map(\.id) == [id("a")])
         s.reduce(.pointerDown(farAway), at: secs(701))
+        #expect(s.layout == .callout)
+        #expect(s.agents.toReview.map(\.id) == [id("a")])
+
+        s.reduce(.pointerDown(onNotch), at: secs(800))
+        s.reduce(.agentDismissed(id("a")), at: secs(801))
+        #expect(s.surface.isOpen)
         #expect(s.agents.visible.isEmpty)
+        s.reduce(.pointerDown(farAway), at: secs(802))
         #expect(s.layout == .dormant)
 
-        s.reduce(.agents([session("a", .done, since: 60, at: 800)]), at: secs(800))
+        s.reduce(.agents([session("a", .done, since: 60, at: 900)]), at: secs(900))
         #expect(s.agents.visible.isEmpty)
-        s.reduce(.agents([session("a", .working, since: 900, at: 900)]), at: secs(900))
+        s.reduce(.agents([session("a", .working, since: 1000, at: 1000)]), at: secs(1000))
         #expect(s.layout == .peek)
     }
 
-    @Test func anUnseenDoneExpiresAfterAnHour() {
+    @Test func aFinishedTurnNeverExpiresWhileItsAgentRuns() {
         var s = launched()
-        s.reduce(.agents([session("a", .done, since: 10, at: 10)]), at: secs(10))
-        #expect(s.nextDeadline == secs(3610))
-        s.reduce(.tick, at: secs(3610))
-        #expect(s.layout == .dormant)
+        s.reduce(.agents([session("a", .done, since: 10, at: 10), session("f", .failed, since: 10, at: 10)]), at: secs(10))
         #expect(s.nextDeadline == nil)
+        s.reduce(.tick, at: secs(10 * 3600))
+        #expect(s.layout == .callout)
+        #expect(s.agents.visible.count == 2)
     }
 
-    @Test func seenNeedsInputStaysButGivesUpTheWings() {
+    @Test func dismissedNeedsInputStaysButGivesUpTheWings() {
         var s = launched()
         s.reduce(.agents([session("a", .permission)]), at: secs(1))
-        #expect(s.layout == .callout)
         s.reduce(.pointerDown(onNotch), at: secs(2))
         s.reduce(.pointerDown(farAway), at: secs(3))
+        #expect(s.layout == .callout)
+        s.reduce(.agentDismissed(id("a")), at: secs(4))
         #expect(s.wings == [.agentsBusy(count: 1)])
         #expect(s.agents.tone == .permission)
         #expect(s.agents.toReview.map(\.id) == [id("a")])
-        s.reduce(.agents([session("a", .permission, since: 4, at: 4)]), at: secs(4))
+        s.reduce(.agents([session("a", .permission, since: 5, at: 5)]), at: secs(5))
         #expect(s.layout == .callout)
     }
 
-    @Test func openingForTheTimerDoesNotSeeAgentsUntilTheirPageShows() {
+    @Test func clearRemovesEveryFinishedTurnAndNothingElse() {
         var s = launched()
-        s.reduce(.run(TimerDuration(seconds: 60)!, .focus(.fifty)), at: t0)
-        s.reduce(.tick, at: secs(60))
-        s.reduce(.agents([session("a", .done, since: 61, at: 61)]), at: secs(61))
-        #expect(s.wings == [.timerDone, .agentAttention(session("a", .done, since: 61, at: 61), others: 0)])
-        s.reduce(.pointerDown(onNotch), at: secs(62))
-        #expect(s.page == .timer)
-        #expect(s.agents.attention.count == 1)
-        #expect(s.agents.toReview.count == 1)
-        s.reduce(.showPage(.agents), at: secs(63))
-        #expect(s.agents.attention.isEmpty)
-        #expect(s.agents.toReview.isEmpty)
-        s.reduce(.pointerDown(farAway), at: secs(64))
-        #expect(s.layout == .dormant)
+        s.reduce(.agents([session("d", .done), session("f", .failed), session("q", .question), session("w", .working)]),
+                 at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        s.reduce(.agentsFinishedCleared, at: secs(3))
+        #expect(s.agents.visible.map(\.id.session) == ["q", "w"])
+        #expect(s.agents.attention.map(\.id) == [id("q")])
+        s.reduce(.agentDismissed(id("w")), at: secs(4))
+        #expect(s.agents.visible.map(\.id.session) == ["q", "w"])
     }
 
     @Test func turnsFinishedBeforeLaunchDoNotPulse() {
@@ -307,11 +308,11 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.layout == .callout)
     }
 
-    @Test func activeSessionsWhoseProcessExitedDisappearButFinishedOnesStay() {
+    @Test func sessionsWhoseAgentIsGoneLeaveWhateverTheirStatus() {
         var s = launched()
         s.reduce(.agents([session("w", .working, liveness: .exited), session("q", .question, liveness: .exited),
-                          session("d", .done, liveness: .exited)]), at: secs(1))
-        #expect(s.agents.visible.map(\.id) == [id("d")])
+                          session("d", .done, liveness: .exited), session("live", .done)]), at: secs(1))
+        #expect(s.agents.visible.map(\.id) == [id("live")])
     }
 
     @Test func untrackedSessionsGoQuietAfterSilence() {
