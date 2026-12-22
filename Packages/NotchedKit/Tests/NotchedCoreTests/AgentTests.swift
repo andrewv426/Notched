@@ -344,6 +344,39 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.agents.focusRequest == before.agents.focusRequest)
     }
 
+    @Test func theListIsSplitIntoSectionsAndEmptyOnesAreLeftOut() {
+        var s = launched()
+        s.reduce(.agents([session("w", .working), session("d", .done), session("f", .failed), session("q", .question)]), at: secs(2))
+        #expect(s.agents.groups.map(\.kind) == [.needsYou, .working, .completed])
+        #expect(s.agents.groups.map { $0.sessions.count } == [1, 1, 2])
+        s.reduce(.agents([session("w", .working)]), at: secs(3))
+        #expect(s.agents.groups.map(\.kind) == [.working])
+    }
+
+    @Test func theAgentsPageFitsItsListAndDoesNotShrinkUnderThePointer() {
+        let finished = ["a", "b", "c", "d"].map { session($0, .done) }
+        var s = launched()
+        s.reduce(.agents([session("a", .working)]), at: secs(2))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        #expect(s.page == .agents)
+        #expect(s.activeRect == geometry.activeRect(for: .expanded))
+        s.reduce(.agents(finished), at: secs(3))
+        let full = s.activeRect
+        #expect(full.height > geometry.activeRect(for: .expanded).height && geometry.canvas.contains(full))
+        s.reduce(.agentDismissed(id("a")), at: secs(4))
+        #expect(s.activeRect == full)
+        s.reduce(.pointerDown(farAway), at: secs(5))
+        s.reduce(.pointerDown(onNotch), at: secs(6))
+        #expect(s.activeRect.height < full.height)
+    }
+
+    @Test func aLongListScrollsInsideTheCanvas() {
+        var s = launched()
+        s.reduce(.agents((0..<20).map { session("s\($0)", .working) }), at: secs(2))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        #expect(geometry.canvas.contains(s.activeRect))
+    }
+
     @Test func showPageIsIgnoredWhileClosed() {
         var s = launched()
         s.reduce(.showPage(.agents), at: t0)

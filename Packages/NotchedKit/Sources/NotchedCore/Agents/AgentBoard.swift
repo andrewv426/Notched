@@ -54,6 +54,25 @@ public struct AgentFocusRequest: Equatable, Sendable {
     public let at: Instant
 }
 
+/// The Agents page's sections, in display order.
+public struct AgentGroup: Equatable, Sendable, Identifiable {
+    public enum Kind: Hashable, Sendable, CaseIterable {
+        case needsYou, working, completed
+
+        func holds(_ status: AgentStatus) -> Bool {
+            switch self {
+            case .needsYou: status.needsInput
+            case .working: status == .working
+            case .completed: status.isFinished
+            }
+        }
+    }
+
+    public let kind: Kind
+    public let sessions: [AgentSession]
+    public var id: Kind { kind }
+}
+
 /// The agents part of `NotchState`. The inbox's latest snapshot, plus what the user has dismissed.
 ///
 /// A done, failed or needs-input status needs attention until the user dismisses it: its row's
@@ -135,6 +154,15 @@ public struct AgentBoard: Equatable, Sendable {
         sessions
             .filter { notice($0) != .cleared && $0.liveness != .exited }
             .sorted { (rank($0), $1.since) < (rank($1), $0.since) }
+    }
+
+    /// `visible`, split into the page's sections. An empty section is left out.
+    public var groups: [AgentGroup] {
+        let sessions = visible
+        return AgentGroup.Kind.allCases.compactMap { kind in
+            let held = sessions.filter { kind.holds($0.status) }
+            return held.isEmpty ? nil : AgentGroup(kind: kind, sessions: held)
+        }
     }
 
     /// Undismissed sessions that need the user, most urgent first.

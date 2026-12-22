@@ -73,9 +73,8 @@ enum SelfTest {
             finish(log: log, passed: passed, failed: failed + 1, skipped: skipped, output: output)
         }
         let g = controller.state.geometry
-        let expandedSize = g.size(for: .expanded)
-        let expandedShare = expandedSize.width * expandedSize.height / (g.canvas.width * g.canvas.height)
-        let agentsShare = g.agentsPanel.width * g.agentsPanel.height / (g.canvas.width * g.canvas.height)
+        func share(_ size: CGSize) -> Double { size.width * size.height / (g.canvas.width * g.canvas.height) }
+        let expandedShare = share(g.size(for: .expanded))
         // Where a real cursor rests when pushed up into the notch: the screen's top edge.
         let onNotch = CGPoint(x: g.notch.midX, y: g.screenFrame.maxY)
         let inPanel = CGPoint(x: g.notch.midX, y: g.activeRect(for: .expanded).minY + 20)
@@ -297,7 +296,7 @@ enum SelfTest {
               "the list puts needs-input first, got \(state.agents.visible.map(\.id.session))")
         await pause(0.8)
         if let pixels = snapshot("10-agents-page") {
-            check(pixels.opaqueShare > agentsShare * 0.8, "the grouped Agents page is drawn")
+            check(pixels.opaqueShare > share(state.activeRect.size) * 0.8, "the grouped Agents page is drawn")
             check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0003, "the needs-input row is tinted")
         }
         controller.send(.showPage(.timer))

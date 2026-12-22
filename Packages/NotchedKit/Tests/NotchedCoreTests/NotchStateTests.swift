@@ -136,6 +136,21 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
         #expect(s.selection == .focus(.fifty))
     }
 
+    @Test func aRunSaysWhatFollowsIt() {
+        var s = openState()
+        #expect(s.upNext == nil)
+        s.reduce(.select(.focus(.twentyFive)), at: t0)
+        s.reduce(.timer(.start), at: t0)
+        #expect(s.upNext?.phase == .rest && s.upNext?.duration == FocusLength.twentyFive.rest)
+        s.reduce(.tick, at: t0.advanced(by: minutes(25)))
+        #expect(s.upNext == nil)
+        s.reduce(.timer(.start), at: t0.advanced(by: minutes(26)))
+        #expect(s.upNext?.phase == .focus(.twentyFive) && s.upNext?.duration == FocusLength.twentyFive.duration)
+        s.reduce(.timer(.reset), at: t0.advanced(by: minutes(27)))
+        runCustom(&s, minutes: 7, at: t0.advanced(by: minutes(28)))
+        #expect(s.upNext == nil)
+    }
+
     @Test func aChoiceIsIgnoredWhileATimerRuns() {
         var s = openState()
         s.reduce(.timer(.start), at: t0)

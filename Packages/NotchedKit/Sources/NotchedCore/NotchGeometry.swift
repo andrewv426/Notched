@@ -68,13 +68,14 @@ public struct NotchGeometry: Equatable, Sendable {
     /// notch opens or closes; SwiftUI animates the shape inside it, and `ignoresMouseEvents` keeps
     /// the rest of the canvas click-through.
     public var canvas: CGRect {
-        NotchLayout.allCases.map(activeRect(for:)).reduce(agentsPanel) { $0.union($1) }
+        NotchLayout.allCases.map(activeRect(for:)).reduce(panel(body: AgentListMetrics.maxBody)) { $0.union($1) }
     }
 
-    public var agentsPanel: CGRect {
-        let panel = activeRect(for: .expanded)
-        let height = notch.height + Metrics.agentsBody
-        return CGRect(x: panel.minX, y: screenFrame.maxY - height, width: panel.width, height: height)
+    /// The open panel with `body` points below the notch, never shorter than the timer's.
+    public func panel(body: CGFloat) -> CGRect {
+        let width = max(notch.width + 2 * Metrics.panelWing, Metrics.panelMinWidth)
+        let height = notch.height + max(body, Metrics.panelBody)
+        return CGRect(x: notch.midX - width / 2, y: screenFrame.maxY - height, width: width, height: height)
     }
 
     /// The shape's rect for a layout. One rect decides both "is the pointer on the notch" and
@@ -88,9 +89,7 @@ public struct NotchGeometry: Equatable, Sendable {
         case .combined:
             return activityRect(for: [.timer, .agents]).union(activityRect(for: [.timer, .music]))
                 .union(activityRect(for: [.agents, .music]))
-        case .expanded:
-            s = CGSize(width: max(notch.width + 2 * Metrics.panelWing, Metrics.panelMinWidth),
-                       height: notch.height + Metrics.panelBody)
+        case .expanded: return panel(body: Metrics.panelBody)
         }
         return CGRect(x: notch.midX - s.width / 2, y: screenFrame.maxY - s.height, width: s.width, height: s.height)
     }
@@ -129,7 +128,25 @@ public struct NotchGeometry: Equatable, Sendable {
         static let timerAgentWidth: CGFloat = 72
         static let panelWing: CGFloat = 90
         static let panelMinWidth: CGFloat = 432
-        static let panelBody: CGFloat = 104
-        static let agentsBody: CGFloat = 204
+        static let panelBody: CGFloat = 114
+    }
+}
+
+/// The Agents page's vertical rhythm. The domain sizes the panel with it and the page lays its rows
+/// out with it, so the two agree.
+public enum AgentListMetrics {
+    public static let row: CGFloat = 42
+    public static let header: CGFloat = 24
+    public static let groupGap: CGFloat = 8
+    public static let top: CGFloat = 4
+    public static let bottom: CGFloat = 12
+    /// Taller lists scroll.
+    static let maxBody: CGFloat = 236
+
+    static func body(for groups: [AgentGroup]) -> CGFloat {
+        let rows = groups.reduce(0) { $0 + $1.sessions.count }
+        let height = top + bottom + CGFloat(groups.count) * header + CGFloat(rows) * row
+            + CGFloat(max(groups.count - 1, 0)) * groupGap
+        return min(height, maxBody)
     }
 }
