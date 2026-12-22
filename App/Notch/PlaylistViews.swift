@@ -1,24 +1,30 @@
 import NotchedCore
 import SwiftUI
 
-/// The top strip's save button while yt-rust plays. A check once the song is saved.
-struct SaveChip: View {
+/// Beside the player's name while yt-rust plays. A check once the song is saved.
+struct SaveButton: View {
     let saving: PlaylistSave
     let send: (NotchEvent) -> Void
 
     var body: some View {
         let saved: PlaylistChoice? = if case .saved(let p) = saving.step { p } else { nil }
+        let help = saved.map { "Saved to \($0.title)" } ?? "Save to a yt-rust playlist"
         Button { send(.playlist(saving.isPicking ? .close : .open)) } label: {
-            Image(systemName: saved == nil ? "text.badge.plus" : "checkmark")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(saved == nil ? .white.opacity(0.75) : Phase.rest.accent)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .background(Capsule().fill(.white.opacity(saving.isPicking ? 0.2 : 0.1)))
-                .contentShape(Capsule())
+            ZStack {
+                if saved == nil {
+                    GlyphIcon(.save).transition(.blurReplace)
+                } else {
+                    GlyphIcon(.check).foregroundStyle(Palette.accent).transition(.blurReplace)
+                }
+            }
+            .foregroundStyle(saving.isPicking ? Palette.ink : Palette.secondary)
+            .frame(width: 24, height: 22)
+            .contentShape(Rectangle())
+            .animation(Motion.swap, value: saved)
         }
-        .buttonStyle(.plain)
-        .help(saved.map { "Saved to \($0.title)" } ?? "Save to a yt-rust playlist")
+        .buttonStyle(Touch(hoverScale: 1.12))
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -28,32 +34,31 @@ struct PlaylistPicker: View {
     let send: (NotchEvent) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(heading)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .font(.label(11))
+                    .foregroundStyle(Palette.tertiary)
                     .lineLimit(1)
                 Spacer(minLength: 6)
                 if case .saving = saving.step {} else {
                     Button { send(.playlist(.close)) } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .frame(width: 20, height: 20)
-                            .background(Circle().fill(.white.opacity(0.1)))
-                            .contentShape(Circle())
+                        GlyphIcon(.close, size: 11, pen: 1.8)
+                            .foregroundStyle(Palette.secondary)
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Touch(hoverScale: 1.15))
                     .help("Close")
+                    .accessibilityLabel("Close")
                 }
             }
+            .padding(.leading, 20)
+            .padding(.trailing, 14)
+            .frame(height: 24)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 2)
-        .padding(.bottom, 10)
     }
 
     private var heading: String {
@@ -68,20 +73,24 @@ struct PlaylistPicker: View {
         switch saving.step {
         case .loading:
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Asking yt-rust…")
+                WorkingDial(size: 13)
+                Text("Asking yt-rust")
             }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(.white.opacity(0.6))
+            .font(.label(12))
+            .foregroundStyle(Palette.secondary)
+            .padding(.horizontal, 20)
+            .padding(.top, 6)
         case .choosing(let library):
             list(library.playlists, saving: nil)
         case .saving(let library, let chosen):
             list(library.playlists, saving: chosen)
         case .failed(let failure):
             Text(failure.explanation)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.white.opacity(0.7))
+                .font(.label(12))
+                .foregroundStyle(Palette.ink)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
+                .padding(.top, 6)
         case .idle, .saved:
             EmptyView()
         }
@@ -89,27 +98,45 @@ struct PlaylistPicker: View {
 
     private func list(_ playlists: [PlaylistChoice], saving chosen: PlaylistChoice?) -> some View {
         ScrollView {
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 ForEach(playlists) { playlist in
-                    Button { send(.playlist(.choose(playlist))) } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "music.note.list").foregroundStyle(.white.opacity(0.5))
-                            Text(playlist.title).lineLimit(1)
-                            Spacer(minLength: 4)
-                            if playlist == chosen { ProgressView().controlSize(.mini) }
-                        }
-                        .font(.system(size: 12, weight: .medium))
-                        .padding(.horizontal, 8)
-                        .frame(height: 24)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(playlist == chosen ? 0.14 : 0.06)))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(chosen != nil)
+                    PlaylistRow(playlist: playlist, isSaving: playlist == chosen) { send(.playlist(.choose(playlist))) }
+                        .disabled(chosen != nil)
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 14)
         }
         .scrollIndicators(.never)
+        // the list runs off the rounded bottom edge instead of stopping short of it
+        .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+                             startPoint: .top, endPoint: .bottom))
+    }
+}
+
+private struct PlaylistRow: View {
+    let playlist: PlaylistChoice
+    let isSaving: Bool
+    let choose: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: choose) {
+            HStack(spacing: 8) {
+                Text(playlist.title).lineLimit(1)
+                Spacer(minLength: 4)
+                if isSaving { WorkingDial(size: 12) }
+            }
+            .font(.label(13))
+            .foregroundStyle(Palette.ink)
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.fill.opacity(hovering || isSaving ? 1 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
     }
 }
 

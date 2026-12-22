@@ -2,16 +2,6 @@ import AppKit
 import NotchedCore
 import SwiftUI
 
-extension PanelPage {
-    var title: String {
-        switch self {
-        case .timer: "Timer"
-        case .music: "Music"
-        case .agents: "Agents"
-        }
-    }
-}
-
 /// The music page: artwork, title and transport on top; the scrubber and the Mac's volume below.
 /// Stop is in the right-click menu.
 struct MusicPage: View {
@@ -22,43 +12,66 @@ struct MusicPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Artwork(image: artwork.image(for: nowPlaying.track.artwork), player: nowPlaying.player, size: 46, corner: 9)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(nowPlaying.track.title)
-                        .font(.system(size: 13, weight: .semibold))
-                    Text([nowPlaying.track.artist, nowPlaying.track.album].compactMap { $0 }.joined(separator: " · "))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.5))
-                }
-                .lineLimit(1)
+            HStack(spacing: 13) {
+                song
+                    .id([nowPlaying.track.title, nowPlaying.track.artist])
+                    .transition(.blurReplace)
                 Spacer(minLength: 6)
-                HStack(spacing: 8) {
-                    RoundButton(symbol: "backward.fill", diameter: 34, help: "Previous") { send(.media(.previous)) }
-                    RoundButton(symbol: nowPlaying.isPlaying ? "pause.fill" : "play.fill", prominent: true,
-                                help: nowPlaying.isPlaying ? "Pause" : "Play") { send(.media(.togglePlayPause)) }
-                    RoundButton(symbol: "forward.fill", diameter: 34, help: "Next") { send(.media(.next)) }
+                HStack(spacing: 6) {
+                    skip(.previous, "Previous", .previous)
+                    RoundButton(help: nowPlaying.isPlaying ? "Pause" : "Play", prominent: true) {
+                        send(.media(.togglePlayPause))
+                    } icon: {
+                        PlayPause(isPlaying: nowPlaying.isPlaying)
+                    }
+                    skip(.next, "Next", .next)
                 }
             }
-            .padding(.horizontal, 20)
             .frame(maxHeight: .infinity)
+            .animation(Motion.swap, value: nowPlaying.track)
 
-            HStack(spacing: 14) {
+            HStack(spacing: 20) {
                 if nowPlaying.canSeek {
                     Scrubber(nowPlaying: nowPlaying) { send(.media(.seek(to: $0))) }
                 } else {
-                    Text("Live").font(.system(size: 11, weight: .semibold)).foregroundStyle(.white.opacity(0.45))
+                    Text("Live").font(.label(11)).foregroundStyle(Palette.accent)
                     Spacer(minLength: 0)
                 }
                 if let volume {
                     VolumeSlider(volume: volume) { send(.media(.setVolume($0))) }
-                        .frame(width: 96)
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 8)
-            .frame(height: 44)
+            .frame(height: 24)
+            .padding(.bottom, 12)
         }
+        .padding(.horizontal, 20)
+    }
+
+    private var song: some View {
+        HStack(spacing: 13) {
+            Artwork(image: artwork.image(for: nowPlaying.track.artwork), player: nowPlaying.player, size: 50, corner: 11)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(nowPlaying.track.title)
+                    .font(.label(14, .semibold))
+                    .foregroundStyle(Palette.ink)
+                Text([nowPlaying.track.artist, nowPlaying.track.album].compactMap { $0 }.joined(separator: " · "))
+                    .font(.label(12))
+                    .foregroundStyle(Palette.secondary)
+            }
+            .lineLimit(1)
+        }
+    }
+
+    private func skip(_ glyph: Glyph, _ help: String, _ action: MediaAction) -> some View {
+        Button { send(.media(action)) } label: {
+            GlyphIcon(glyph, size: 16)
+                .foregroundStyle(Palette.ink)
+                .frame(width: 32, height: 40)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1.12))
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
@@ -69,11 +82,8 @@ struct PlayerLabel: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(nsImage: AppIcons.icon(for: player.bundleID)).resizable().frame(width: 14, height: 14)
-            Text(player.name).foregroundStyle(.white.opacity(0.62))
+            StripLabel(player.name)
         }
-        .font(.system(size: 12, weight: .medium))
-        .lineLimit(1)
-        .fixedSize()
     }
 }
 
@@ -88,21 +98,47 @@ struct Artwork: View {
         if let image {
             Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
                 .frame(width: size, height: size)
-                .clipShape(RoundedRectangle(cornerRadius: corner))
+                .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
         } else {
             Image(nsImage: AppIcons.icon(for: player.bundleID)).resizable().frame(width: size, height: size)
         }
     }
 }
 
-/// Moves while music plays and dims while it is paused.
-struct Waveform: View {
-    let playing: Bool
+/// A row of notches to click or drag along. `value` is where the finger is, 0 to 1, while it is down.
+private struct NotchSlider: View {
+    let count: Int
+    let fraction: Double
+    var showsHead = false
+    let label: String
+    let changed: (Double) -> Void
+    let ended: () -> Void
+    @State private var dragging = false
+    @State private var hovering = false
 
     var body: some View {
-        Image(systemName: "waveform")
-            .symbolEffect(.variableColor.iterative, isActive: playing)
-            .opacity(playing ? 1 : 0.45)
+        let reached = Int((fraction * Double(count - 1)).rounded())
+        GeometryReader { proxy in
+            Notches(count: count, lit: showsHead ? reached : fraction > 0 ? reached + 1 : 0, head: showsHead ? reached : nil,
+                    height: hovering || dragging ? 13 : 10, ripples: !dragging)
+                .animation(Motion.touch, value: hovering || dragging)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged {
+                        dragging = true
+                        changed(min(max($0.location.x / proxy.size.width, 0), 1))
+                    }
+                    .onEnded { _ in
+                        dragging = false
+                        ended()
+                    })
+        }
+        .frame(height: 24)
+        .onHover { hovering = $0 }
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityValue("\(Int(fraction * 100)) percent")
     }
 }
 
@@ -125,31 +161,16 @@ private struct Scrubber: View {
         let duration = nowPlaying.track.duration ?? .zero
         let fraction = dragged ?? nowPlaying.fractionPlayed(at: now) ?? 0
         let elapsed = Int((duration * fraction).components.seconds)
-        return HStack(spacing: 8) {
+        return HStack(spacing: 10) {
             Text(Readout(wholeSeconds: elapsed).text)
-                .frame(width: 34, alignment: .trailing)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.15))
-                    Capsule().fill(.white.opacity(dragged == nil ? 0.85 : 1)).frame(width: proxy.size.width * fraction)
-                }
-                .frame(height: dragged == nil ? 4 : 6)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { dragged = min(max($0.location.x / proxy.size.width, 0), 1) }
-                    .onEnded { _ in
-                        if let dragged { seek(duration * dragged) }
-                        dragged = nil
-                    })
+            NotchSlider(count: 41, fraction: fraction, showsHead: true, label: "Position") { dragged = $0 } ended: {
+                if let dragged { seek(duration * dragged) }
+                dragged = nil
             }
-            .frame(height: 18)
             Text("-" + Readout(wholeSeconds: Int(duration.components.seconds) - elapsed).text)
-                .frame(width: 40, alignment: .leading)
         }
-        .font(.system(size: 10, weight: .medium).monospacedDigit())
-        .foregroundStyle(.white.opacity(0.5))
-        .animation(.easeOut(duration: 0.12), value: dragged == nil)
+        .font(.label(11).monospacedDigit())
+        .foregroundStyle(Palette.secondary)
     }
 }
 
@@ -161,28 +182,16 @@ private struct VolumeSlider: View {
 
     var body: some View {
         let level = dragged ?? (volume.isMuted ? 0 : volume.level)
-        HStack(spacing: 7) {
-            Image(systemName: level == 0 ? "speaker.slash.fill" : level < 0.5 ? "speaker.wave.1.fill" : "speaker.wave.3.fill")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.5))
-                .frame(width: 16)
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(0.15))
-                    Capsule().fill(.white.opacity(0.85)).frame(width: proxy.size.width * level)
-                }
-                .frame(height: 4)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged {
-                        let value = min(max($0.location.x / proxy.size.width, 0), 1)
-                        dragged = value
-                        set(value)
-                    }
-                    .onEnded { _ in dragged = nil })
+        HStack(spacing: 8) {
+            GlyphIcon(level == 0 ? .speakerOff : level < 0.5 ? .speakerLow : .speaker, size: 14)
+                .foregroundStyle(Palette.secondary)
+            NotchSlider(count: 11, fraction: level, label: "Mac volume") {
+                dragged = $0
+                set($0)
+            } ended: {
+                dragged = nil
             }
-            .frame(height: 18)
+            .frame(width: 62)
         }
         .help("Mac volume")
     }

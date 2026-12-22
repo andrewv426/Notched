@@ -1,14 +1,17 @@
+<img src="docs/icon.png" width="96" alt="The Notched icon: a dial whose twelve o'clock is the MacBook notch">
+
 # Notched
 
 A timer that lives in your MacBook's notch.
 
 - **Click the notch** and it opens into a timer. Pick Focus 50, Focus 25, Break or Custom, then press play. For Custom, type minutes (45 → 45:00) and press Return. Move the pointer away and the notch closes by itself.
-- **Glance while it runs.** Closed, the notch grows thin wings: a progress ring on the left, the time left on the right.
+- **Glance while it runs.** Closed, the notch grows thin wings: a small dial filling up on the left, the time left on the right.
+- **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
 - **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
-- **Done.** Silent: a dot pulses in the wings until you open the notch.
-- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs You, Working, and Completed. Rows show the project, Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
+- **Done.** Silent: the dial turns orange and pulses until you open the notch.
+- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
-- **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
+- **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button beside the player's name. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
 
@@ -73,9 +76,10 @@ Every `./Scripts/verify.sh` run also builds a Release app, wraps it in `.build/N
 
 ```
 App/                        the macOS app
-  Notch/                    controller, panel, views
+  Notch/                    controller, panel, pages, and the shared look (Style, Glyph, Notches)
   Agents/                   the agent inbox watcher and the focuser
   Media/                    the now-playing source, the Mac's volume, artwork, the command sink
+  AppIcon.icon              the app icon; open it in Icon Composer
 Agent/                      notched-agent, the hook helper (embedded in Notched.app/Contents/Helpers)
 Shared/                     process-table lookups used by the app and the helper
   Debug/                    the in-app self-test (Debug builds only)

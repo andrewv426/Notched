@@ -52,6 +52,8 @@ The title follows the commit format. Fill in the description from [the template]
 | Each agent's hook payload and events | `Packages/NotchedKit/Sources/NotchedCore/Agents/HookMapping.swift` | `NotchedCoreTests` |
 | The hook helper and the hooks installer | `Agent/main.swift`, `Scripts/agent-hooks.sh` | `App/Debug/SelfTest.swift`, `Scripts/agent-hooks-test.sh` |
 | The panel, mouse monitors, key presses, screen and wake observers | `App/Notch/NotchController.swift`, `NotchPanel.swift` | `App/Debug/SelfTest.swift` |
-| How it looks | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
+| A colour, an animation, an icon, the notch meter | `App/Notch/Style.swift`, `Glyph.swift`, `Notches.swift` | `App/Debug/SelfTest.swift` snapshots |
+| A page of the open notch | `App/Notch/TimerPage.swift`, `MusicViews.swift`, `AgentPage.swift` | `App/Debug/SelfTest.swift` snapshots |
+| The closed notch | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
 
 Rules belong in the package, where they run headless in milliseconds. `App/` turns input into `NotchEvent`s and matches AppKit to `NotchState`'s projections; it makes no decisions. If you are about to write an `if` about timer or opening behaviour in `App/`, it belongs in `NotchState.reduce`.

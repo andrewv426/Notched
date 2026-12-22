@@ -75,6 +75,7 @@ enum SelfTest {
         let g = controller.state.geometry
         func share(_ size: CGSize) -> Double { size.width * size.height / (g.canvas.width * g.canvas.height) }
         let expandedShare = share(g.size(for: .expanded))
+        let accent: (UInt8, UInt8, UInt8) = (255, 92, 51), ink: (UInt8, UInt8, UInt8) = (247, 247, 247)
         // Where a real cursor rests when pushed up into the notch: the screen's top edge.
         let onNotch = CGPoint(x: g.notch.midX, y: g.screenFrame.maxY)
         let inPanel = CGPoint(x: g.notch.midX, y: g.activeRect(for: .expanded).minY + 20)
@@ -246,14 +247,6 @@ enum SelfTest {
             }
         }
         func visible(_ session: String) -> AgentSession? { state.agents.visible.first { $0.id.session == session } }
-        func colour(_ status: AgentStatus) -> (UInt8, UInt8, UInt8) {
-            switch status {
-            case .working: (128, 189, 255)
-            case .permission, .question: (255, 166, 51)
-            case .done: (82, 219, 128)
-            case .failed: (255, 92, 92)
-            }
-        }
 
         record("busy-2", .working, project: "Notched", tool: "apply_patch", agent: .codex, host: "com.t3tools.t3code",
                detail: "Editing NotchView.swift", branch: "agent-status")
@@ -266,7 +259,8 @@ enum SelfTest {
             let black = pixels.share(of: (0, 0, 0))
             check(black > expected * 0.6 && black < expected * 1.1,
                   "the busy wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
-            check(pixels.share(of: colour(.working), tolerance: 40) > 0.0002, "the busy wings show the working colour")
+            check(pixels.share(of: ink, tolerance: 40) > 0.0001 && pixels.share(of: accent, tolerance: 40) == 0,
+                  "the busy wings are neutral: nothing needs the user")
         }
         await measureCPU("an agent working")
 
@@ -281,7 +275,7 @@ enum SelfTest {
         }
         await pause(0.8)
         if let pixels = snapshot("09-agent-attention") {
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0002, "the callout shows the needs-input colour")
+            check(pixels.share(of: accent, tolerance: 40) > 0.0002, "the callout is in the accent")
         }
 
         await measureCPU("an agent waiting")
@@ -297,7 +291,7 @@ enum SelfTest {
         await pause(0.8)
         if let pixels = snapshot("10-agents-page") {
             check(pixels.opaqueShare > share(state.activeRect.size) * 0.8, "the grouped Agents page is drawn")
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0003, "the needs-input row is tinted")
+            check(pixels.share(of: accent, tolerance: 40) > 0.0003, "the needs-input row carries the accent")
         }
         controller.send(.showPage(.timer))
         check(state.page == .timer, "the Timer chip goes back to the timer")
@@ -332,7 +326,7 @@ enum SelfTest {
               "the timer shares the wings with the agents")
         await pause(0.8)
         if let pixels = snapshot("11-timer-with-agents") {
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.00005, "the waiting agent is drawn beside the timer")
+            check(pixels.share(of: ink, tolerance: 40) > 0.0005, "the agent counts are drawn beside the timer")
         }
         record("busy-2", .question, project: "arcx", tool: nil, agent: .codex, host: "com.t3tools.t3code")
         check(await waitFor { state.layout == .combined && state.agents.attention.first?.status == .question },
@@ -479,8 +473,7 @@ enum SelfTest {
         await pause(0.8)
         if let pixels = snapshot("16-all-activities") {
             check(pixels.share(of: artColour, tolerance: 30) == 0 &&
-                  pixels.share(of: colour(.working), tolerance: 40) > 0.0001 &&
-                  pixels.share(of: (255, 107, 87), tolerance: 40) > 0.0001,
+                  pixels.share(of: ink, tolerance: 40) > 0.0005 && pixels.share(of: accent, tolerance: 40) > 0,
                   "the shared wings draw agent activity and timer progress with artwork hidden")
         }
         let activityPages: [PanelPage] = [.timer, .agents]
