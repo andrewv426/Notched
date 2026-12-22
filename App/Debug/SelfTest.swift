@@ -271,7 +271,7 @@ enum SelfTest {
 
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
-        check(state.agents.attention.isEmpty, "opening the Agents page sees what it shows")
+        check(state.agents.attention.map(\.id.session) == ["ask"], "opening the Agents page clears nothing")
         check(visible("busy-2")?.id.tool == .codex, "a Codex session is listed beside Claude Code's")
         check(visible("busy-2")?.branch == "agent-status" && visible("ask")?.toolDetail == "npm run test:webhooks",
               "agent rows carry the repository branch and current action")
@@ -287,19 +287,28 @@ enum SelfTest {
         check(state.page == .timer, "the Timer chip goes back to the timer")
         controller.send(.showPage(.agents))
         controller.send(.pointerDown(farAway))
+        check(state.layout == .callout && state.agents.attention.first?.id.session == "ask",
+              "closing the notch leaves the needs-input callout up")
+        controller.send(.pointerDown(onNotch))
+        controller.send(.agentDismissed(AgentSessionID(tool: .claude, session: "ask")))
+        check(state.surface.isOpen && visible("ask") != nil, "dismissing needs-input keeps its row and the notch open")
+        controller.send(.pointerDown(farAway))
         check(state.layout == .peek && state.agents.tone == .permission,
-              "once seen, needs-input gives the wings back to the busy agents, tinted")
+              "once dismissed, needs-input gives the wings back to the busy agents, tinted")
 
         record("busy-1", .done, project: "flotion", tool: nil)
         check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },
-              "a finished turn takes the wings until it is seen")
+              "a finished turn takes the wings until it is cleared")
+        controller.send(.pointerDown(onNotch))
+        controller.send(.pointerDown(farAway))
+        check(state.layout == .callout && visible("busy-1") != nil, "opening and closing the notch keeps a finished turn")
         controller.send(.pointerDown(onNotch))
         controller.send(.agentActivated(AgentSessionID(tool: .claude, session: "busy-1")))
         check(!state.surface.isOpen, "clicking a row closes the notch")
         check(controller.focuser.lastRequest?.session.session == "busy-1"
               && controller.focuser.lastRequest?.host == "com.apple.Terminal",
               "clicking a row asks once for the agent's app (a test run activates nothing)")
-        check(visible("busy-1") == nil, "the seen finished turn leaves when the notch closes")
+        check(visible("busy-1") == nil, "a clicked finished turn leaves")
 
         guard let minute = TimerDuration(seconds: 60) else { return }
         controller.send(.run(minute, .focus(.fifty)))
@@ -482,6 +491,10 @@ enum SelfTest {
             } else if page == .agents {
                 await pause(0.45)
                 _ = snapshot("17-agents-completed")
+                check(visible("music-done") != nil, "opening the Agents page keeps the completed turn")
+                controller.send(.agentsFinishedCleared)
+                check(visible("music-done") == nil && visible("music-agent") != nil && state.surface.isOpen,
+                      "Clear removes the completed turn and leaves the working agent")
             }
             controller.send(.pointerDown(farAway))
         }

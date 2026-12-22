@@ -104,10 +104,9 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     }
 
     /// Whether the app may delete this file: nothing it says can be shown again until a hook writes a
-    /// new status. A finished turn past `AgentBoard.expiry`, an active one whose process has gone, or
-    /// an untracked one silent for `AgentBoard.silence`.
+    /// new status. A session whose process has gone or that ended, or an untracked one silent for
+    /// `AgentBoard.silence`. A finished turn of a live session stays until the user clears it.
     public func isGarbage(liveness: Liveness, wallNow: Double) -> Bool {
-        if status.isFinished { return wallNow - since >= AgentBoard.expiry.seconds }
         switch effective(liveness) {
         case .alive: return false
         case .exited: return true

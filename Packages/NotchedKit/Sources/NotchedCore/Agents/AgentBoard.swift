@@ -54,14 +54,14 @@ public struct AgentFocusRequest: Equatable, Sendable {
     public let at: Instant
 }
 
-/// The agents part of `NotchState`. The inbox's latest snapshot, plus what the user has seen of it.
+/// The agents part of `NotchState`. The inbox's latest snapshot, plus what the user has dismissed.
 ///
-/// A done or needs-input status needs attention until the user has seen it: the Agents page was on
-/// screen while it was showing. A seen done or failed turn leaves once the notch closes. A seen
-/// needs-input status stays in the list, because it is still true, but stops taking the wings.
+/// A done, failed or needs-input status needs attention until the user dismisses it: its row's
+/// clear button, Clear on the Completed group, or clicking the row. Opening the notch dismisses
+/// nothing. A dismissed finished turn leaves the list. A dismissed needs-input status stays in the
+/// list, because it is still true, but stops taking the wings. A session whose agent is gone (its
+/// process exited or it ended) leaves on its own, whatever its status.
 public struct AgentBoard: Equatable, Sendable {
-    /// An unseen finished turn disappears this long after it finished.
-    public static let expiry: Duration = .seconds(60 * 60)
     /// A session without a pid that has not reported for this long is gone.
     public static let silence: Duration = .seconds(6 * 60 * 60)
 
@@ -81,6 +81,7 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     enum Notice: Equatable, Sendable {
+        /// A needs-input status the user dismissed: listed, but off the wings.
         case seen
         /// Hidden until the status changes.
         case cleared
@@ -101,58 +102,55 @@ public struct AgentBoard: Equatable, Sendable {
         }
     }
 
-    /// Clears finished turns past `expiry` and untracked sessions past `silence`. Idempotent.
+    /// Clears untracked sessions past `silence`. Idempotent.
     mutating func settle(at now: Instant) {
         for s in sessions where notice(s) != .cleared {
             if let end = expiry(of: s), now >= end { marks[s.id] = Mark(stamp: s.stamp, notice: .cleared) }
         }
     }
 
-    /// Everything on the Agents page that needs attention is now seen.
-    mutating func see() {
-        for s in visible where notice(s) == nil && (s.status.needsInput || s.status.isFinished) {
-            marks[s.id] = Mark(stamp: s.stamp, notice: .seen)
-        }
+    /// The user is done with this session's current status: a finished turn leaves, a needs-input
+    /// status stops taking the wings. A working session has nothing to dismiss.
+    mutating func dismiss(_ id: AgentSessionID) {
+        guard let s = visible.first(where: { $0.id == id }), notice(s) == nil, s.status != .working else { return }
+        marks[s.id] = Mark(stamp: s.stamp, notice: s.status.isFinished ? .cleared : .seen)
     }
 
-    /// The notch closed: seen finished turns leave.
-    mutating func clearSeen() {
-        for s in sessions where s.status.isFinished && notice(s) == .seen {
-            marks[s.id] = Mark(stamp: s.stamp, notice: .cleared)
-        }
+    /// Clear on the Completed group: every finished turn leaves.
+    mutating func clearFinished() {
+        for s in visible where s.status.isFinished { dismiss(s.id) }
     }
 
     mutating func activate(_ id: AgentSessionID, at now: Instant) {
         guard let s = visible.first(where: { $0.id == id }) else { return }
-        if notice(s) == nil, s.status != .working { marks[s.id] = Mark(stamp: s.stamp, notice: .seen) }
+        dismiss(id)
         focusRequest = AgentFocusRequest(session: id, host: s.host, at: now)
     }
 
     // MARK: Projections
 
-    /// Every session to list, most urgent first: unseen needs-input, failed, done; then seen
-    /// needs-input; then seen finished turns (only while the notch is still open); then working.
-    /// Newest first within each group.
+    /// Every session to list, most urgent first: needs-input, failed, done; then dismissed
+    /// needs-input; then working. Newest first within each group.
     public var visible: [AgentSession] {
         sessions
-            .filter { notice($0) != .cleared && !($0.liveness == .exited && !$0.status.isFinished) }
+            .filter { notice($0) != .cleared && $0.liveness != .exited }
             .sorted { (rank($0), $1.since) < (rank($1), $0.since) }
     }
 
-    /// Unseen sessions that need the user, most urgent first.
+    /// Undismissed sessions that need the user, most urgent first.
     public var attention: [AgentSession] {
         visible.filter { notice($0) == nil && $0.status != .working }
     }
 
     public var toReview: [AgentSession] {
-        visible.filter { $0.status.needsInput || ($0.status.isFinished && !isSeen($0)) }
+        visible.filter { $0.status != .working }
     }
 
     /// The colour of the badge: the most urgent visible status.
     public var tone: AgentStatus? { visible.first?.status }
 
-    /// Whether the user has seen this session's current status.
-    public func isSeen(_ s: AgentSession) -> Bool { notice(s) != nil }
+    /// Whether the user has dismissed this session's current status.
+    public func isDismissed(_ s: AgentSession) -> Bool { notice(s) != nil }
 
     /// The earliest instant a session expires on its own.
     var deadline: Instant? {
@@ -164,18 +162,15 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     private func expiry(of s: AgentSession) -> Instant? {
-        if s.status.isFinished { return s.since.advanced(by: Self.expiry) }
-        if s.liveness == .untracked { return s.lastHeard.advanced(by: Self.silence) }
-        return nil
+        s.liveness == .untracked ? s.lastHeard.advanced(by: Self.silence) : nil
     }
 
     private func rank(_ s: AgentSession) -> Int {
-        let unseen = notice(s) == nil
         switch s.status {
-        case .permission, .question: return unseen ? 0 : 3
-        case .failed: return unseen ? 1 : 4
-        case .done: return unseen ? 2 : 4
-        case .working: return 5
+        case .permission, .question: return notice(s) == nil ? 0 : 3
+        case .failed: return 1
+        case .done: return 2
+        case .working: return 4
         }
     }
 }
