@@ -47,6 +47,7 @@ The title follows the commit format. Fill in the description from [the template]
 | Reading the agent inbox, bringing an agent's app forward | `App/Agents/` | `App/Debug/SelfTest.swift` |
 | Now-playing rules, the adapter's line format | `Packages/NotchedKit/Sources/NotchedCore/Media/` | `NotchedCoreTests` |
 | Running the adapter, CoreAudio volume, artwork | `App/Media/` | `Scripts/vm-selftest.sh` (live media check) |
+| yt-rust's control protocol and socket client | `Packages/NotchedKit/Sources/NotchedCore/Media/` (`YtRustWire`, `YtRustSocket`) | `NotchedCoreTests` |
 | The vendored adapter | `Vendor/MediaRemoteAdapter/`, only through `Scripts/vendor-mediaremote-adapter.sh` | `Scripts/vm-selftest.sh` |
 | Each agent's hook payload and events | `Packages/NotchedKit/Sources/NotchedCore/Agents/HookMapping.swift` | `NotchedCoreTests` |
 | The hook helper and the hooks installer | `Agent/main.swift`, `Scripts/agent-hooks.sh` | `App/Debug/SelfTest.swift`, `Scripts/agent-hooks-test.sh` |
