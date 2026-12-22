@@ -8,6 +8,7 @@ A timer that lives in your MacBook's notch.
 - **Done.** Silent: a dot pulses in the wings until you open the notch.
 - **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs You, Working, and Completed. Rows show the project, Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
+- **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
 

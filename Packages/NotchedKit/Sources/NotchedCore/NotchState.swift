@@ -35,6 +35,10 @@ public enum NotchEvent: Equatable, Sendable {
     case outputVolume(OutputVolume?)
     /// A transport button, the scrubber or the volume slider.
     case media(MediaAction)
+    /// The save-to-playlist picker on the music page, offered while yt-rust plays.
+    case playlist(PlaylistAction)
+    /// yt-rust's answer to the link request with this id.
+    case playlistReply(Int, LinkReply)
 
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
@@ -86,8 +90,8 @@ public enum WingContent: Equatable, Sendable {
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
-/// `ringing`, `agents.focusRequest`, `media.request`): there are no effect values and no callbacks out of the domain, so replaying an event
-/// or reconciling twice converges.
+/// `ringing`, `agents.focusRequest`, `media.request`, `saving.request`): there are no effect values
+/// and no callbacks out of the domain, so replaying an event or reconciling twice converges.
 public struct NotchState: Equatable, Sendable {
     public private(set) var countdown: Countdown
     public private(set) var entry: DurationEntry
@@ -102,6 +106,7 @@ public struct NotchState: Equatable, Sendable {
     public private(set) var custom: TimerDuration?
     public private(set) var agents: AgentBoard
     public private(set) var media: Media
+    public private(set) var saving: PlaylistSave
     /// Chosen each time the notch opens: the page of whatever the wings showed (agents calling for
     /// the user, or music), otherwise the timer.
     public private(set) var page: PanelPage
@@ -116,6 +121,7 @@ public struct NotchState: Equatable, Sendable {
         custom = nil
         agents = AgentBoard(launchedAt: now)
         media = Media()
+        saving = PlaylistSave()
         page = .timer
     }
 
@@ -187,6 +193,10 @@ public struct NotchState: Equatable, Sendable {
             media.setOutputVolume(v)
         case .media(let action):
             media.perform(action, at: now)
+        case .playlist(let action):
+            if surface.isOpen, page == .music { saving.perform(action, playing: media.nowPlaying) }
+        case .playlistReply(let id, let reply):
+            saving.receive(reply, for: id)
         case .screensChanged(let g):
             geometry = g
         case .tick:
@@ -209,6 +219,7 @@ public struct NotchState: Equatable, Sendable {
         if page == .music, media.nowPlaying == nil { page = .timer }
         if surface.isOpen, page == .agents { agents.see() }
         if wasOpen, !surface.isOpen { agents.clearSeen() }
+        saving.settle(showingMusic: surface.isOpen && page == .music, playing: media.nowPlaying)
     }
 
     // MARK: Projections the shell reconciles
