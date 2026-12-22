@@ -7,6 +7,7 @@ extension PanelPage {
         switch self {
         case .timer: "Timer"
         case .music: "Music"
+        case .agents: "Agents"
         }
     }
 }

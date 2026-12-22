@@ -129,8 +129,8 @@ public enum MediaCommand: Equatable, Sendable {
     case setVolume(Double)
 }
 
-/// The last command the domain issued. `id` is its identity for the shell: reflecting the same
-/// request twice sends it once.
+/// The last command the domain issued. `id` is its identity for the shell, as `AgentFocusRequest.at`
+/// is for the Focuser: reflecting the same request twice sends it once.
 public struct MediaRequest: Equatable, Sendable {
     public let id: Int
     public let command: MediaCommand
