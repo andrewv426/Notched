@@ -30,6 +30,19 @@ enum SelfTest {
             return condition()
         }
         func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        /// What the closed notch costs while something moves in it. Only in the foreground: a background
+        /// run's panel is transparent and off-screen, so its cost is not the real one.
+        func measureCPU(_ what: String) async {
+            guard !TestHost.isBackground else { return }
+            func used() -> Double {
+                var usage = rusage()
+                getrusage(RUSAGE_SELF, &usage)
+                return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+            }
+            let start = Date(), before = used()
+            await pause(4)
+            log.append(String(format: "PERF closed notch, %@: %.1f%% CPU", what, (used() - before) / Date().timeIntervalSince(start) * 100))
+        }
         func snapshot(_ name: String) -> Pixels? {
             guard let view = controller.panel?.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -164,8 +177,10 @@ enum SelfTest {
                   "the wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
             check(pixels.share(of: (255, 255, 255), tolerance: 60) > 0.0005, "the wings show white text")
         }
+        await measureCPU("a timer running")
         controller.send(.timer(.reset))
         check(state.layout == .dormant, "reset returns to idle and closed")
+        await measureCPU("idle")
 
         // MARK: Completion and the next phase
 
@@ -254,6 +269,7 @@ enum SelfTest {
                   "the busy wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
             check(pixels.share(of: colour(.working), tolerance: 40) > 0.0002, "the busy wings show the working colour")
         }
+        await measureCPU("an agent working")
 
         record("busy-1", .working, project: "flotion", detail: "Running the build")
         record("ask", .permission, project: "checkout-api", detail: "npm run test:webhooks", branch: "stripe-retries")
@@ -269,6 +285,7 @@ enum SelfTest {
             check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0002, "the callout shows the needs-input colour")
         }
 
+        await measureCPU("an agent waiting")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
         check(state.agents.attention.map(\.id.session) == ["ask"], "opening the Agents page clears nothing")
@@ -423,6 +440,7 @@ enum SelfTest {
             check(pixels.share(of: artColour, tolerance: 30) > 0.0003, "the wings show the artwork")
         }
 
+        await measureCPU("music playing")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .music, "clicking the music wings opens the music page")
         await pause(0.8)
