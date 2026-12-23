@@ -7,6 +7,8 @@ private let geometry = NotchGeometry(
     screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
     hardwareNotch: CGRect(x: 662, y: 950, width: 188, height: 32)
 )
+private let onNotch = CGPoint(x: 756, y: 970)
+private let farAway = CGPoint(x: 100, y: 100)
 private let gb = 1_073_741_824.0
 
 private func secs(_ s: Double) -> Instant { t0.advanced(by: .seconds(s)) }
@@ -145,6 +147,38 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
         #expect(asks(SystemDetails(battery: battery(0.1, .adapter(watts: nil)))) == [])
         #expect(asks(SystemDetails(disk: DiskUse(total: 1_000, available: 40))) == [.storage])
         #expect(asks(SystemDetails(disk: DiskUse(total: 1_000, available: 60))) == [])
+    }
+}
+
+@Suite struct StatusPage {
+    private func open(_ s: NotchState) -> NotchState {
+        var s = s
+        s.reduce(.pointerMoved(onNotch, dragging: false), at: t0)
+        s.reduce(.pointerDown(onNotch), at: t0)
+        return s
+    }
+
+    @Test func itIsAlwaysOfferedLastAndNeverOpensByItself() {
+        var s = open(state((0, reading(ticks: 1))))
+        #expect(s.page == .timer && s.pages == [.timer, .status])
+        let timer = s.activeRect
+        s.reduce(.showPage(.status), at: t0)
+        #expect(s.page == .status && s.activeRect.height > timer.height)
+        #expect(geometry.canvas.contains(s.activeRect))
+        s.reduce(.pointerDown(farAway), at: t0)
+        #expect(s.layout == .dormant && s.wings.isEmpty)
+    }
+
+    @Test func theMacIsReadEverySecondOnlyWhileThePageShows() {
+        var s = open(state())
+        #expect(s.statusPace == .background)
+        s.reduce(.showPage(.status), at: t0)
+        #expect(s.statusPace == .live)
+        s.reduce(.showPage(.timer), at: t0)
+        #expect(s.statusPace == .background)
+        s.reduce(.showPage(.status), at: t0)
+        s.reduce(.pointerDown(farAway), at: t0)
+        #expect(s.statusPace == .background)
     }
 }
 

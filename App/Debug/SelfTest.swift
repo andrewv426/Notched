@@ -456,7 +456,7 @@ enum SelfTest {
         controller.send(.media(.setVolume(0.25)))
         check(media.lastCommand == .setVolume(0.25) && state.media.volume?.level == 0.25, "the slider sets the Mac's volume")
         controller.send(.showPage(.timer))
-        check(state.page == .timer && state.pages == [.timer, .music], "the timer page offers a music chip")
+        check(state.page == .timer && state.pages == [.timer, .music, .status], "the timer page offers a music chip")
         await pause(0.6)
         _ = snapshot("14-timer-page-with-music")
         controller.send(.pointerDown(farAway))
@@ -581,6 +581,74 @@ enum SelfTest {
         check(state.layout == .music, "a moment of nothing playing does not empty the notch")
         check(await waitFor(4) { state.layout == .dormant && state.media.nowPlaying == nil },
               "then music leaves the notch (the alarm fired)")
+
+        // MARK: The Mac's status
+
+        let gigabyte = 1_073_741_824.0
+        /// A reading whose counters went on for `seconds` at this load and these rates since the last one.
+        var ticks: [(busy: Double, idle: Double)] = Array(repeating: (0, 0), count: 12)
+        var bytes = (received: 0.0, sent: 0.0)
+        func reading(after seconds: Double, load: Double, watts: Double, down: Double, charge: Double = 0.64) -> SystemReading {
+            for core in ticks.indices {
+                let busy = min(core < 4 ? load * 1.6 : load * 0.7, 1) * seconds * 100
+                ticks[core].busy += busy
+                ticks[core].idle += seconds * 100 - busy
+            }
+            bytes.received += down * seconds
+            bytes.sent += down / 8 * seconds
+            return SystemReading(
+                cores: ticks.enumerated().map {
+                    CoreTicks(kind: $0 < 4 ? "Efficiency" : "Performance", busy: UInt32($1.busy), idle: UInt32($1.idle))
+                },
+                memory: MemoryUse(total: 24 * gigabyte, app: (9 + 4 * load) * gigabyte, wired: 3.1 * gigabyte,
+                                  compressed: 2.4 * gigabyte, swap: 0.4 * gigabyte, pressure: .normal),
+                watts: watts, traffic: ["en0": Traffic(received: UInt32(bytes.received), sent: UInt32(bytes.sent))],
+                details: SystemDetails(gpu: load / 2, battery: Battery(charge: charge, source: .battery, isCharging: false, minutesLeft: 139,
+                                                                       cycles: 211, health: 0.93),
+                                       disk: DiskUse(total: 994.7e9, available: 512e9)))
+        }
+        controller.send(.pointerMoved(onNotch, dragging: false))
+        controller.send(.pointerDown(onNotch))
+        controller.send(.showPage(.status))
+        check(state.page == .status && state.statusPace == .live, "the Status page asks for a reading every second")
+        check(state.system.cpu == nil, "a test run reads nothing from this Mac")
+        let opened = Instant.now
+        for i in 0...60 {
+            let wave = 0.5 + 0.5 * sin(Double(i) / 5), spike = i % 17 < 3 ? 0.35 : 0
+            controller.send(.system(reading(after: 5, load: 0.12 + 0.3 * wave + spike, watts: 6 + 22 * wave * wave + 30 * spike,
+                                            down: 4e5 + 9e6 * spike * wave)), at: opened.advanced(by: .seconds(5 * i)))
+        }
+        check(state.system.history(of: .cpu).slots.allSatisfy { $0 != nil }, "five minutes of readings fill the chart")
+        var accentShare = 0.0
+        for (number, metric) in zip(20..., state.system.metrics) {
+            controller.send(.showMetric(metric))
+            await pause(0.8)
+            if let pixels = snapshot("\(number)-status-\(metric)") {
+                check(pixels.opaqueShare > expandedShare, "the \(metric) status is drawn on a taller panel")
+                accentShare = pixels.share(of: accent, tolerance: 40)
+                check(accentShare > 0.0001, "its chart marks now")
+            }
+        }
+        controller.send(.system(reading(after: 5, load: 0.2, watts: 9, down: 4e5, charge: 0.08)), at: opened.advanced(by: .seconds(305)))
+        await pause(0.8)
+        if let pixels = snapshot("25-status-battery-low") {
+            check(pixels.share(of: accent, tolerance: 40) > accentShare, "a battery about to run out is in the accent")
+        }
+        controller.send(.pointerDown(farAway))
+        check(state.statusPace == .background, "closing the notch slows the readings down")
+
+        let real = await SystemReader().read(detailed: true)
+        check(real.cores.count == ProcessInfo.processInfo.activeProcessorCount && real.cores.allSatisfy { $0.idle > 0 },
+              "the reader finds every core, got \(real.cores.count)")
+        check(real.memory.map { (0.05...1).contains($0.usedShare) } == true, "and the memory in use, got \(String(describing: real.memory))")
+        check(real.details?.disk.map { $0.available > 0 && $0.available < $0.total } == true,
+              "and the disk, got \(String(describing: real.details?.disk))")
+        check(!real.traffic.isEmpty, "and a network interface")
+        if let watts = real.watts {
+            check((0.5...400).contains(watts), "and what the Mac draws, got \(watts) W")
+        } else {
+            log.append("note this Mac has no power sensor, as in a VM")
+        }
 
         // MARK: Screens
 

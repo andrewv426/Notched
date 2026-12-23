@@ -6,7 +6,8 @@ import NotchedCore
 ///
 /// Every test run: no mouse monitors or screen observers (the test sends synthetic events), its own
 /// agent inbox, no other app brought to the front, no real media source or volume (the test sends
-/// synthetic `.nowPlaying` events), and a panel that is never restorable.
+/// synthetic `.nowPlaying` events), made-up readings of the Mac, and a panel that is never
+/// restorable.
 ///
 /// `NOTCHED_SELFTEST_MEDIA=live` runs only the live media check instead, against the real adapter
 /// and a fixture player. It sends playback commands and sets the volume, so it refuses to run
@@ -33,7 +34,7 @@ enum TestHost {
 
     static var shellOptions: ShellOptions {
         ShellOptions(followsRealInput: false, mayTakeKeyFocus: !isBackground, mayActivateApps: false,
-                     followsRealMedia: isLiveMedia && isVirtualMac,
+                     followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
                      agentInbox: (selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()))
                          .appendingPathComponent("agents", isDirectory: true))
     }

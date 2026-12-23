@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Notched's icon set, drawn on one 16-point grid with one 1.5-point round pen.
 enum Glyph {
-    case timer, agents
+    case timer, agents, status
     case reset, previous, next
     case save, check, close, enter, branch
     case key, question, alert
@@ -35,6 +35,7 @@ enum Glyph {
         case .agents:
             line((2.75, 4), (6.75, 8), (2.75, 12))
             line((8.75, 12), (13.25, 12))
+        case .status: line((1.75, 8.5), (4.5, 8.5), (6.5, 3.25), (9.5, 13), (11.5, 8.5), (14.25, 8.5))
         case .reset:
             arc(8, 8.5, 5.25, -135, 170)
             line((3.9, 1.9), (4.1, 5), (7.2, 4.8))

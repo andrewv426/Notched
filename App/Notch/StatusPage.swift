@@ -1,0 +1,275 @@
+import NotchedCore
+import SwiftUI
+
+private extension StatusMetric {
+    var name: String {
+        switch self {
+        case .cpu: "CPU"
+        case .memory: "Memory"
+        case .power: "Power"
+        case .storage: "Storage"
+        case .network: "Network"
+        }
+    }
+
+    /// A value from the metric's history.
+    func quantity(_ value: Double) -> Quantity {
+        switch self {
+        case .cpu, .memory, .storage: .percent(value)
+        case .power: .watts(value)
+        case .network: .rate(value)
+        }
+    }
+}
+
+private struct Fact: Identifiable {
+    let name: String
+    let value: String
+    var isWarning = false
+
+    var id: String { name }
+}
+
+private extension SystemStatus {
+    /// The metric's one figure. Nil until it has been read.
+    func figure(_ metric: StatusMetric) -> Quantity? {
+        switch metric {
+        case .cpu: cpu.map(metric.quantity)
+        case .memory: (memory?.usedShare).map(metric.quantity)
+        case .power: watts.map(metric.quantity) ?? (details.battery?.charge).map(Quantity.percent)
+        case .storage: (details.disk?.usedShare).map(metric.quantity)
+        case .network: traffic.map(metric.quantity)
+        }
+    }
+
+    /// One line on what the figure is made of or where it is heading.
+    var summary: String {
+        switch metric {
+        case .cpu: "All cores"
+        case .memory:
+            memory.map { "\(Quantity.memory($0.used).text) of \(Quantity.memory($0.total).text)" } ?? ""
+        case .power:
+            switch (details.battery, details.battery?.minutesLeft.map(Quantity.duration)) {
+            case (nil, _): "From the wall"
+            case (let battery?, let time?) where battery.isCharging: "Charging, full in \(time)"
+            case (let battery?, nil) where battery.isCharging: "Charging"
+            case (let battery?, let time?) where battery.source == .battery: "On battery, \(time) left"
+            case (let battery?, _): battery.source == .battery ? "On battery" : "Plugged in"
+            }
+        case .storage: "Startup disk"
+        case .network: "Wi-Fi and Ethernet"
+        }
+    }
+
+    var facts: [Fact] {
+        let warns = needsAttention(metric)
+        switch metric {
+        case .cpu:
+            return coreKinds.map { Fact(name: $0.kind, value: Quantity.percent($0.load).text) }
+                + [details.gpu.map { Fact(name: "GPU", value: Quantity.percent($0).text) }].compactMap { $0 }
+                + [Fact(name: "Thermals", value: details.heat.name, isWarning: warns)]
+        case .memory:
+            guard let memory else { return [] }
+            return [Fact(name: "Apps", value: Quantity.memory(memory.app).text),
+                    Fact(name: "Wired", value: Quantity.memory(memory.wired).text),
+                    Fact(name: "Compressed", value: Quantity.memory(memory.compressed).text),
+                    Fact(name: "Swap", value: Quantity.memory(memory.swap).text)]
+        case .power:
+            guard let battery = details.battery else { return [] }
+            var facts = [Fact(name: "Battery", value: Quantity.percent(battery.charge).text, isWarning: warns)]
+            if case .adapter(let watts?) = battery.source { facts.append(Fact(name: "Adapter", value: "\(watts) W")) }
+            if let health = battery.health { facts.append(Fact(name: "Health", value: Quantity.percent(health).text)) }
+            if let cycles = battery.cycles { facts.append(Fact(name: "Cycles", value: "\(cycles)")) }
+            return facts
+        case .storage:
+            guard let disk = details.disk else { return [] }
+            return [Fact(name: "Used", value: Quantity.storage(disk.used).text),
+                    Fact(name: "Available", value: Quantity.storage(disk.available).text, isWarning: warns),
+                    Fact(name: "Total", value: Quantity.storage(disk.total).text)]
+        case .network:
+            guard let download, let upload else { return [] }
+            return [Fact(name: "Down", value: Quantity.rate(download).text), Fact(name: "Up", value: Quantity.rate(upload).text)]
+        }
+    }
+}
+
+private extension SystemDetails.Heat {
+    var name: String {
+        switch self {
+        case .normal: "Normal"
+        case .warm: "Warm"
+        case .hot: "Hot"
+        case .critical: "Critical"
+        }
+    }
+}
+
+/// How the Mac is doing: one figure for each metric, and the last five minutes and the details of the
+/// one that is picked.
+struct StatusPage: View {
+    let system: SystemStatus
+    let send: (NotchEvent) -> Void
+    /// The slot under the pointer.
+    @State private var pointed: Int?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                ForEach(system.metrics, id: \.self) { metric in
+                    Button { send(.showMetric(metric)) } label: { tile(metric) }
+                        .buttonStyle(Touch(hoverScale: 1.03))
+                        .accessibilityAddTraits(metric == system.metric ? .isSelected : [])
+                }
+            }
+            .selectionBackground(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 12)
+
+            VStack(spacing: 6) {
+                HStack {
+                    Text(system.summary).foregroundStyle(Palette.secondary)
+                    Spacer()
+                    if system.metric != .storage { Text(caption).foregroundStyle(Palette.tertiary) }
+                }
+                .font(.label(11).monospacedDigit())
+                .contentTransition(.numericText())
+                .lineLimit(1)
+                chart.frame(height: 40)
+            }
+            .padding(.top, 12)
+            .padding(.horizontal, 20)
+
+            HStack(spacing: 0) {
+                ForEach(system.facts) { fact in
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(fact.name).font(.label(10)).foregroundStyle(Palette.tertiary)
+                        Text(fact.value)
+                            .font(.label(12).monospacedDigit())
+                            .foregroundStyle(fact.isWarning ? Palette.accent : Palette.ink)
+                            .contentTransition(.numericText())
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+                // always four columns, so the facts line up from one metric to the next
+                ForEach(min(system.facts.count, 4)..<4, id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                }
+            }
+            .id(system.metric)
+            .transition(.blurReplace)
+            .padding(.top, 10)
+            .padding(.horizontal, 20)
+        }
+        .padding(.top, 4)
+        .animation(Motion.swap, value: system)
+    }
+
+    private func tile(_ metric: StatusMetric) -> some View {
+        let selected = metric == system.metric, warns = system.needsAttention(metric)
+        let figure = system.figure(metric)
+        return VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 3) {
+                if warns { GlyphIcon(.alert, size: 9, pen: 2) }
+                Text(metric.name)
+            }
+            .font(.label(11))
+            .foregroundStyle(warns ? Palette.accent : selected ? Palette.ink : Palette.tertiary)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(figure?.value ?? "–")
+                    .font(.figure(20))
+                    .foregroundStyle(selected ? Palette.ink : Palette.secondary)
+                    .contentTransition(.numericText())
+                Text(figure?.unit ?? "").font(.label(10)).foregroundStyle(Palette.tertiary)
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+        .padding(.leading, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: 48)
+        .selectedInRow(selected)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder
+    private var chart: some View {
+        if system.metric == .storage {
+            let lit = Int(((system.details.disk?.usedShare ?? 0) * 60).rounded())
+            Notches(count: 60, lit: lit, head: lit > 0 ? lit - 1 : nil, majorEvery: 6, height: 34)
+                .transition(.opacity)
+        } else {
+            HistoryBars(history: system.history(of: system.metric), top: system.chartTop(of: system.metric), pointed: $pointed)
+                .transition(.opacity)
+        }
+    }
+
+    /// The peak, which is also what the tallest bar stands for, or the bar under the pointer.
+    private var caption: String {
+        let history = system.history(of: system.metric)
+        if let pointed, history.slots.indices.contains(pointed) {
+            let seconds = (history.slots.count - 1 - pointed) * 5
+            let when = seconds == 0 ? "Now" : seconds < 60 ? "\(seconds)s ago" : "\(seconds / 60)m \(seconds % 60)s ago"
+            return "\(when), \(history.slots[pointed].map { system.metric.quantity($0).text } ?? "not measured")"
+        }
+        return history.peak.map { "5 min peak \(system.metric.quantity($0).text)" } ?? ""
+    }
+}
+
+/// Five minutes as a row of bars, the newest in the accent. Each bar keeps its slot, so the row moves
+/// left as time passes, and picking another metric changes only the heights.
+private struct HistoryBars: View {
+    let history: SystemHistory
+    let top: Double
+    /// The place in the row under the pointer.
+    @Binding var pointed: Int?
+    @State private var risen = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Bar: Identifiable {
+        let id: Int
+        let place: Int
+        let value: Double?
+    }
+
+    private var newest: Int { history.slots.count - 1 }
+
+    private var bars: [Bar] {
+        history.slots.enumerated().map { Bar(id: history.first + $0, place: $0, value: $1) }
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(bars) { bar in
+                    let height = risen || reduceMotion ? max((bar.value ?? 0) / top * proxy.size.height, 2) : 2
+                    UnevenRoundedRectangle(topLeadingRadius: 1.5, topTrailingRadius: 1.5)
+                        .fill(color(bar))
+                        .frame(width: 4, height: height)
+                        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.72).delay(0.18 * Double(bar.place) / 60),
+                                   value: height)
+                        // every bar but the last carries the gap to its right, so both ends sit flush
+                        .frame(maxWidth: bar.place == newest ? 4 : .infinity, alignment: .leading)
+                        .transition(.identity)
+                }
+            }
+            .frame(maxHeight: .infinity, alignment: .bottom)
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                if case .active(let at) = phase {
+                    pointed = min(max(Int(at.x / proxy.size.width * Double(history.slots.count)), 0), newest)
+                } else {
+                    pointed = nil
+                }
+            }
+        }
+        .onAppear { risen = true }
+        .accessibilityHidden(true)
+    }
+
+    private func color(_ bar: Bar) -> Color {
+        if bar.value == nil { return Palette.unlit }
+        if bar.place == pointed { return Palette.ink }
+        return bar.place == newest ? Palette.accent : Palette.secondary
+    }
+}
