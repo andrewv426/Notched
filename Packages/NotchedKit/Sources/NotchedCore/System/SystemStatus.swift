@@ -1,0 +1,180 @@
+/// What the Status page can show, in display order.
+public enum StatusMetric: CaseIterable, Hashable, Sendable {
+    case cpu, memory, power, storage, network
+}
+
+/// How often the shell reads the Mac.
+public enum StatusPace: Equatable, Sendable {
+    /// Closed, or on another page: only what the charts need, a few times a minute.
+    case background
+    /// The Status page shows: everything, every second.
+    case live
+
+    public var interval: Duration { self == .live ? .seconds(1) : SystemHistory.slot }
+}
+
+/// The last five minutes of one value, in slots of five seconds, each the mean of its readings.
+public struct SystemHistory: Equatable, Sendable {
+    public static let slot: Duration = .seconds(5)
+    public static let length = 60
+
+    /// Oldest first, from slot `first`; the last one is now. Nil where nobody measured, such as while the Mac slept.
+    public private(set) var slots: [Double?] = Array(repeating: nil, count: length)
+    private var current = 0
+    private var readings = 0
+
+    /// Slots are numbered from launch, the same for every metric.
+    public var first: Int { current - Self.length + 1 }
+
+    /// Nil while nothing is measured.
+    public var peak: Double? { slots.compactMap(\.self).max() }
+
+    /// `bridging`: the value also speaks for any slot passed since the reading before it.
+    mutating func record(_ value: Double?, in slot: Int, bridging: Bool) {
+        let passed = min(max(slot - current, 0), Self.length)
+        if passed > 0 {
+            slots.removeFirst(passed)
+            slots += Array(repeating: bridging ? value : nil, count: passed)
+            current = slot
+            readings = 0
+        }
+        guard let value else { return }
+        let last = Self.length - 1
+        slots[last] = ((slots[last] ?? 0) * Double(readings) + value) / Double(readings + 1)
+        readings += 1
+    }
+}
+
+/// The Mac's part of `NotchState`: the last reading as rates and levels, and five minutes of history.
+/// The mutators are internal; only `NotchState.reduce` calls them.
+public struct SystemStatus: Equatable, Sendable {
+    public struct CoreLoad: Equatable, Sendable {
+        public let kind: String
+        /// 0 to 1.
+        public let load: Double
+    }
+
+    /// The metric whose chart and details show.
+    public private(set) var metric: StatusMetric = .cpu
+    /// 0 to 1 over all cores. Nil until two readings have been taken.
+    public private(set) var cpu: Double?
+    /// The same for each kind of core. Empty when the Mac has only one kind.
+    public private(set) var coreKinds: [CoreLoad] = []
+    public private(set) var memory: MemoryUse?
+    public private(set) var watts: Double?
+    /// Bytes per second.
+    public private(set) var download: Double?
+    public private(set) var upload: Double?
+    public private(set) var details = SystemDetails()
+
+    private struct Sample: Equatable {
+        let reading: SystemReading
+        let at: Instant
+    }
+
+    private var histories: [StatusMetric: SystemHistory] = [:]
+    private var last: Sample?
+    private let started: Instant
+
+    /// Two readings closer than this are too few ticks apart for a rate, and further apart they say
+    /// nothing about now: the Mac slept in between.
+    static let measurable: ClosedRange<Duration> = .milliseconds(500) ... .seconds(30)
+
+    init(now: Instant) { started = now }
+
+    // MARK: Changes, called only by `NotchState.reduce`
+
+    mutating func show(_ metric: StatusMetric) {
+        if metrics.contains(metric) { self.metric = metric }
+    }
+
+    mutating func report(_ reading: SystemReading, at now: Instant) {
+        let gap = last.map { $0.at.duration(to: now) }
+        let follows = gap.map { $0 <= Self.measurable.upperBound } ?? false
+        if let last, let gap, follows {
+            if gap >= Self.measurable.lowerBound {
+                measure(from: last.reading, to: reading, over: gap.seconds)
+                self.last = Sample(reading: reading, at: now)
+            }
+        } else {
+            (cpu, coreKinds, download, upload) = (nil, [], nil, nil)
+            last = Sample(reading: reading, at: now)
+        }
+        memory = reading.memory
+        watts = reading.watts
+        if let new = reading.details {
+            let disk = new.disk ?? details.disk
+            details = new
+            details.disk = disk
+        }
+        if !metrics.contains(metric) { metric = .cpu }
+        let slot = Int(started.duration(to: now).seconds / SystemHistory.slot.seconds)
+        let values: [StatusMetric: Double?] = [.cpu: cpu, .memory: memory?.usedShare, .power: watts, .network: traffic]
+        for (metric, value) in values {
+            histories[metric, default: SystemHistory()].record(value, in: slot, bridging: follows)
+        }
+    }
+
+    private mutating func measure(from old: SystemReading, to new: SystemReading, over seconds: Double) {
+        var kinds: [(kind: String, busy: Double, total: Double)] = []
+        for (a, b) in zip(old.cores, new.cores) {
+            let busy = Double(b.busy &- a.busy), total = busy + Double(b.idle &- a.idle)
+            if let i = kinds.firstIndex(where: { $0.kind == b.kind }) {
+                kinds[i].busy += busy
+                kinds[i].total += total
+            } else {
+                kinds.append((b.kind, busy, total))
+            }
+        }
+        let total = kinds.reduce(0) { $0 + $1.total }
+        cpu = total > 0 ? kinds.reduce(0) { $0 + $1.busy } / total : nil
+        coreKinds = kinds.count < 2 ? [] : kinds.map { CoreLoad(kind: $0.kind, load: $0.total > 0 ? $0.busy / $0.total : 0) }
+
+        var received = 0.0, sent = 0.0
+        for (name, b) in new.traffic {
+            guard let a = old.traffic[name] else { continue }
+            let down = b.received &- a.received, up = b.sent &- a.sent
+            // over half the range forward is a counter that went back: the interface was reset
+            guard max(down, up) <= .max / 2 else { continue }
+            received += Double(down)
+            sent += Double(up)
+        }
+        download = received / seconds
+        upload = sent / seconds
+    }
+
+    // MARK: Projections
+
+    /// The metrics this Mac has. Power needs a sensor or a battery.
+    public var metrics: [StatusMetric] {
+        StatusMetric.allCases.filter { $0 != .power || watts != nil || details.battery != nil }
+    }
+
+    /// Down and up together, in bytes per second.
+    public var traffic: Double? {
+        if let download, let upload { download + upload } else { nil }
+    }
+
+    public func history(of metric: StatusMetric) -> SystemHistory { histories[metric] ?? SystemHistory() }
+
+    /// What a full bar stands for. Shares fill it at 100%. Watts and traffic have no natural top, so
+    /// theirs is the highest bar, with a floor that keeps an idle Mac from looking busy.
+    public func chartTop(of metric: StatusMetric) -> Double {
+        switch metric {
+        case .cpu, .memory, .storage: 1
+        case .power: max(history(of: .power).peak ?? 0, 10)
+        case .network: max(history(of: .network).peak ?? 0, 100_000)
+        }
+    }
+
+    /// Whether the metric is something to act on: the only time it is drawn in the accent.
+    public func needsAttention(_ metric: StatusMetric) -> Bool {
+        switch metric {
+        case .cpu: details.heat >= .hot
+        case .memory: memory?.pressure == .critical
+        case .power: details.battery.map { $0.source == .battery && $0.charge <= 0.1 } ?? false
+        case .storage: details.disk.map { $0.available < $0.total * 0.05 } ?? false
+        case .network: false
+        }
+    }
+}

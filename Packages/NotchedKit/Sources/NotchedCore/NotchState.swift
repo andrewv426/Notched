@@ -44,6 +44,11 @@ public enum NotchEvent: Equatable, Sendable {
     /// yt-rust's answer to the link request with this id.
     case playlistReply(Int, LinkReply)
 
+    /// The Mac's own counters and levels, as just read.
+    case system(SystemReading)
+    /// One metric's chart and details were asked for.
+    case showMetric(StatusMetric)
+
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
     /// itself; it exists to trigger the settle that follows every event.
@@ -111,6 +116,7 @@ public struct NotchState: Equatable, Sendable {
     public private(set) var agents: AgentBoard
     public private(set) var media: Media
     public private(set) var saving: PlaylistSave
+    public private(set) var system: SystemStatus
     /// Chosen each time the notch opens: the page of whatever the wings showed (agents calling for
     /// the user, or music), otherwise the timer.
     public private(set) var page: PanelPage
@@ -129,6 +135,7 @@ public struct NotchState: Equatable, Sendable {
         agents = AgentBoard(launchedAt: now)
         media = Media()
         saving = PlaylistSave()
+        system = SystemStatus(now: now)
         page = .timer
     }
 
@@ -209,6 +216,10 @@ public struct NotchState: Equatable, Sendable {
             if surface.isOpen, page == .music { saving.perform(action, playing: media.nowPlaying) }
         case .playlistReply(let id, let reply):
             saving.receive(reply, for: id)
+        case .system(let reading):
+            system.report(reading, at: now)
+        case .showMetric(let metric):
+            system.show(metric)
         case .screensChanged(let g):
             geometry = g
         case .tick:
