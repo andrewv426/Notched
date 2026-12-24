@@ -114,6 +114,9 @@ public struct NotchState: Equatable, Sendable {
     /// Chosen each time the notch opens: the page of whatever the wings showed (agents calling for
     /// the user, or music), otherwise the timer.
     public private(set) var page: PanelPage
+    /// How tall the Agents page is below the notch. It fits the list when the page opens, then only
+    /// grows: a row cleared under the pointer must not pull the panel out from under it.
+    private var agentsBody: CGFloat = 0
 
     public init(geometry: NotchGeometry, now: Instant) {
         countdown = .idle
@@ -136,6 +139,7 @@ public struct NotchState: Equatable, Sendable {
     /// Neither opening nor closing clears an agent; only the user does.
     public mutating func reduce(_ event: NotchEvent, at now: Instant) {
         let wasOpen = surface.isOpen
+        let wasListingAgents = wasOpen && page == .agents
         let before = countdown
         var clickedPage: PanelPage?
         switch event {
@@ -226,6 +230,9 @@ public struct NotchState: Equatable, Sendable {
         }
         if page == .music, media.nowPlaying == nil { page = .timer }
         saving.settle(showingMusic: surface.isOpen && page == .music, playing: media.nowPlaying)
+        if surface.isOpen, page == .agents {
+            agentsBody = max(AgentListMetrics.body(for: agents.groups), wasListingAgents ? agentsBody : 0)
+        }
     }
 
     // MARK: Projections the shell reconciles
@@ -262,7 +269,7 @@ public struct NotchState: Equatable, Sendable {
     /// The shape's current rect on screen.
     public var activeRect: CGRect {
         let layout = layout
-        if layout == .expanded, page == .agents { return geometry.agentsPanel }
+        if layout == .expanded, page == .agents { return geometry.panel(body: agentsBody) }
         return layout.showsActivityStrip ? geometry.activityRect(for: activityPages) : geometry.activeRect(for: layout)
     }
 
@@ -312,6 +319,13 @@ public struct NotchState: Equatable, Sendable {
         case .rest: lastFocus.rest
         case .custom: custom
         }
+    }
+
+    /// What follows the current run. Nil when nothing runs, and after a custom run, which has no pair.
+    public var upNext: (phase: Phase, duration: TimerDuration)? {
+        guard countdown.isActive, let phase = countdown.phase, phase != .custom else { return nil }
+        if case .focus(let length) = phase { return (.rest, length.rest) }
+        return (.focus(lastFocus), lastFocus.duration)
     }
 
     /// What Start runs now: the length being typed, or the selected phase's.

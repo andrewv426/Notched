@@ -30,6 +30,19 @@ enum SelfTest {
             return condition()
         }
         func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        /// What the closed notch costs while something moves in it. Only in the foreground: a background
+        /// run's panel is transparent and off-screen, so its cost is not the real one.
+        func measureCPU(_ what: String) async {
+            guard !TestHost.isBackground else { return }
+            func used() -> Double {
+                var usage = rusage()
+                getrusage(RUSAGE_SELF, &usage)
+                return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
+            }
+            let start = Date(), before = used()
+            await pause(4)
+            log.append(String(format: "PERF closed notch, %@: %.1f%% CPU", what, (used() - before) / Date().timeIntervalSince(start) * 100))
+        }
         func snapshot(_ name: String) -> Pixels? {
             guard let view = controller.panel?.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
@@ -60,9 +73,9 @@ enum SelfTest {
             finish(log: log, passed: passed, failed: failed + 1, skipped: skipped, output: output)
         }
         let g = controller.state.geometry
-        let expandedSize = g.size(for: .expanded)
-        let expandedShare = expandedSize.width * expandedSize.height / (g.canvas.width * g.canvas.height)
-        let agentsShare = g.agentsPanel.width * g.agentsPanel.height / (g.canvas.width * g.canvas.height)
+        func share(_ size: CGSize) -> Double { size.width * size.height / (g.canvas.width * g.canvas.height) }
+        let expandedShare = share(g.size(for: .expanded))
+        let accent: (UInt8, UInt8, UInt8) = (255, 92, 51), ink: (UInt8, UInt8, UInt8) = (247, 247, 247)
         // Where a real cursor rests when pushed up into the notch: the screen's top edge.
         let onNotch = CGPoint(x: g.notch.midX, y: g.screenFrame.maxY)
         let inPanel = CGPoint(x: g.notch.midX, y: g.activeRect(for: .expanded).minY + 20)
@@ -164,8 +177,10 @@ enum SelfTest {
                   "the wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
             check(pixels.share(of: (255, 255, 255), tolerance: 60) > 0.0005, "the wings show white text")
         }
+        await measureCPU("a timer running")
         controller.send(.timer(.reset))
         check(state.layout == .dormant, "reset returns to idle and closed")
+        await measureCPU("idle")
 
         // MARK: Completion and the next phase
 
@@ -232,14 +247,6 @@ enum SelfTest {
             }
         }
         func visible(_ session: String) -> AgentSession? { state.agents.visible.first { $0.id.session == session } }
-        func colour(_ status: AgentStatus) -> (UInt8, UInt8, UInt8) {
-            switch status {
-            case .working: (128, 189, 255)
-            case .permission, .question: (255, 166, 51)
-            case .done: (82, 219, 128)
-            case .failed: (255, 92, 92)
-            }
-        }
 
         record("busy-2", .working, project: "Notched", tool: "apply_patch", agent: .codex, host: "com.t3tools.t3code",
                detail: "Editing NotchView.swift", branch: "agent-status")
@@ -252,8 +259,10 @@ enum SelfTest {
             let black = pixels.share(of: (0, 0, 0))
             check(black > expected * 0.6 && black < expected * 1.1,
                   "the busy wings are drawn: black covers \(percent(black)) of the canvas (shape is \(percent(expected)))")
-            check(pixels.share(of: colour(.working), tolerance: 40) > 0.0002, "the busy wings show the working colour")
+            check(pixels.share(of: ink, tolerance: 40) > 0.0001 && pixels.share(of: accent, tolerance: 40) == 0,
+                  "the busy wings are neutral: nothing needs the user")
         }
+        await measureCPU("an agent working")
 
         record("busy-1", .working, project: "flotion", detail: "Running the build")
         record("ask", .permission, project: "checkout-api", detail: "npm run test:webhooks", branch: "stripe-retries")
@@ -266,9 +275,10 @@ enum SelfTest {
         }
         await pause(0.8)
         if let pixels = snapshot("09-agent-attention") {
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0002, "the callout shows the needs-input colour")
+            check(pixels.share(of: accent, tolerance: 40) > 0.0002, "the callout is in the accent")
         }
 
+        await measureCPU("an agent waiting")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
         check(state.agents.attention.map(\.id.session) == ["ask"], "opening the Agents page clears nothing")
@@ -280,8 +290,8 @@ enum SelfTest {
               "the list puts needs-input first, got \(state.agents.visible.map(\.id.session))")
         await pause(0.8)
         if let pixels = snapshot("10-agents-page") {
-            check(pixels.opaqueShare > agentsShare * 0.8, "the grouped Agents page is drawn")
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.0003, "the needs-input row is tinted")
+            check(pixels.opaqueShare > share(state.activeRect.size) * 0.8, "the grouped Agents page is drawn")
+            check(pixels.share(of: accent, tolerance: 40) > 0.0003, "the needs-input row carries the accent")
         }
         controller.send(.showPage(.timer))
         check(state.page == .timer, "the Timer chip goes back to the timer")
@@ -316,7 +326,7 @@ enum SelfTest {
               "the timer shares the wings with the agents")
         await pause(0.8)
         if let pixels = snapshot("11-timer-with-agents") {
-            check(pixels.share(of: colour(.permission), tolerance: 40) > 0.00005, "the waiting agent is drawn beside the timer")
+            check(pixels.share(of: ink, tolerance: 40) > 0.0005, "the agent counts are drawn beside the timer")
         }
         record("busy-2", .question, project: "arcx", tool: nil, agent: .codex, host: "com.t3tools.t3code")
         check(await waitFor { state.layout == .combined && state.agents.attention.first?.status == .question },
@@ -423,6 +433,7 @@ enum SelfTest {
             check(pixels.share(of: artColour, tolerance: 30) > 0.0003, "the wings show the artwork")
         }
 
+        await measureCPU("music playing")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .music, "clicking the music wings opens the music page")
         await pause(0.8)
@@ -462,18 +473,18 @@ enum SelfTest {
         await pause(0.8)
         if let pixels = snapshot("16-all-activities") {
             check(pixels.share(of: artColour, tolerance: 30) == 0 &&
-                  pixels.share(of: colour(.working), tolerance: 40) > 0.0001 &&
-                  pixels.share(of: (255, 107, 87), tolerance: 40) > 0.0001,
+                  pixels.share(of: ink, tolerance: 40) > 0.0005 && pixels.share(of: accent, tolerance: 40) > 0,
                   "the shared wings draw agent activity and timer progress with artwork hidden")
         }
         let activityPages: [PanelPage] = [.timer, .agents]
         let sections = g.activitySections(for: activityPages)
         check(sections.map(\.page) == activityPages, "the timer and agent counts occupy opposite wings")
+        // beside a cutout the sections leave it free, without one they meet in the middle
+        let gap = g.hasHardwareNotch ? (g.notch.minX, g.notch.maxX) : (g.notch.midX, g.notch.midX)
         check(sections.map { $0.rect.width } == [72, 72] &&
               sections.allSatisfy { $0.rect.minY == g.notch.minY && $0.rect.height == g.notch.height } &&
-              sections[0].rect.maxX == g.notch.minX && sections[1].rect.minX == g.notch.maxX &&
-              state.activeRect.midX == g.notch.midX,
-              "the compact strip extends 72 points on each side of the cutout")
+              sections[0].rect.maxX == gap.0 && sections[1].rect.minX == gap.1 && state.activeRect.midX == g.notch.midX,
+              "the compact strip extends 72 points either side")
         if let longest = TimerDuration(seconds: TimerDuration.range.upperBound) {
             controller.send(.timer(.reset))
             controller.send(.run(longest, .custom))

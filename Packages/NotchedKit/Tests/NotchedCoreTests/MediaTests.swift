@@ -131,7 +131,7 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
 
     @Test func theCanvasDoesNotGrow() {
         let withoutMusic = NotchLayout.allCases.filter { $0 != .music }
-            .map(geometry.activeRect(for:)).reduce(geometry.agentsPanel) { $0.union($1) }
+            .map(geometry.activeRect(for:)).reduce(geometry.panel(body: AgentListMetrics.maxBody)) { $0.union($1) }
         #expect(geometry.canvas == withoutMusic)
         #expect(geometry.size(for: .music) == geometry.size(for: .glance))
     }
