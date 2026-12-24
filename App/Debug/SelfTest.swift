@@ -473,7 +473,7 @@ enum SelfTest {
         await pause(0.8)
         if let pixels = snapshot("16-all-activities") {
             check(pixels.share(of: artColour, tolerance: 30) == 0 &&
-                  pixels.share(of: ink, tolerance: 40) > 0.0005 && pixels.share(of: accent, tolerance: 40) > 0,
+                  pixels.share(of: ink, tolerance: 40) > 0.0005 && pixels.shareOfHue(accent) > 0,
                   "the shared wings draw agent activity and timer progress with artwork hidden")
         }
         let activityPages: [PanelPage] = [.timer, .agents]
@@ -808,6 +808,23 @@ private struct Pixels {
             if abs(Int(bytes[index]) - Int(colour.0)) <= tolerance,
                abs(Int(bytes[index + 1]) - Int(colour.1)) <= tolerance,
                abs(Int(bytes[index + 2]) - Int(colour.2)) <= tolerance {
+                count += 1
+            }
+        }
+        return Double(count) / Double(width * height)
+    }
+
+    /// The share of opaque pixels with `colour`'s hue at any brightness. On a scale-1 screen a
+    /// one-point stroke is antialiased over black, which dims it without changing its hue.
+    func shareOfHue(_ colour: (UInt8, UInt8, UInt8), tolerance: Int = 12, minimum: Int = 20) -> Double {
+        let target = [Int(colour.0), Int(colour.1), Int(colour.2)]
+        guard let dominant = target.indices.max(by: { target[$0] < target[$1] }), target[dominant] > 0 else { return 0 }
+        var count = 0
+        for index in stride(from: 0, to: bytes.count, by: 4) where bytes[index + 3] > 245 {
+            let pixel = [Int(bytes[index]), Int(bytes[index + 1]), Int(bytes[index + 2])]
+            guard pixel[dominant] >= minimum else { continue }
+            let brightness = Double(pixel[dominant]) / Double(target[dominant])
+            if zip(pixel, target).allSatisfy({ abs(Double($0) - brightness * Double($1)) <= Double(tolerance) }) {
                 count += 1
             }
         }
