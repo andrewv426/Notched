@@ -588,7 +588,7 @@ enum SelfTest {
         /// A reading whose counters went on for `seconds` at this load and these rates since the last one.
         var ticks: [(busy: Double, idle: Double)] = Array(repeating: (0, 0), count: 12)
         var bytes = (received: 0.0, sent: 0.0)
-        func reading(after seconds: Double, load: Double, watts: Double, down: Double, charge: Double = 0.64) -> SystemReading {
+        func reading(after seconds: Double, load: Double, watts: Double?, down: Double, charge: Double = 0.64) -> SystemReading {
             for core in ticks.indices {
                 let busy = min(core < 4 ? load * 1.6 : load * 0.7, 1) * seconds * 100
                 ticks[core].busy += busy
@@ -603,9 +603,9 @@ enum SelfTest {
                 memory: MemoryUse(total: 24 * gigabyte, app: (9 + 4 * load) * gigabyte, wired: 3.1 * gigabyte,
                                   compressed: 2.4 * gigabyte, swap: 0.4 * gigabyte, pressure: .normal),
                 watts: watts, traffic: ["en0": Traffic(received: UInt32(bytes.received), sent: UInt32(bytes.sent))],
-                details: SystemDetails(gpu: load / 2, battery: Battery(charge: charge, source: .battery, isCharging: false, minutesLeft: 139,
-                                                                       cycles: 211, health: 0.93),
-                                       disk: DiskUse(total: 994.7e9, available: 512e9)))
+                battery: Battery(charge: charge, source: .battery, isCharging: false, minutesLeft: 139,
+                                 cycles: 211, health: 0.93),
+                details: SystemDetails(gpu: load / 2, disk: DiskUse(total: 994.7e9, available: 512e9)))
         }
         controller.send(.pointerMoved(onNotch, dragging: false))
         controller.send(.pointerDown(onNotch))
@@ -634,6 +634,12 @@ enum SelfTest {
         if let pixels = snapshot("25-status-battery-low") {
             check(pixels.share(of: accent, tolerance: 40) > accentShare, "a battery about to run out is in the accent")
         }
+        controller.send(.showMetric(.power))
+        controller.send(.system(reading(after: 5, load: 0.2, watts: nil, down: 4e5)), at: opened.advanced(by: .seconds(310)))
+        check(state.system.powerUsesWatts == false && (state.system.history(of: .power).slots.last ?? nil) == 0.64,
+              "without a watt sensor, Power falls back to the battery's charge")
+        await pause(0.8)
+        _ = snapshot("26-status-power-battery")
         controller.send(.pointerDown(farAway))
         check(state.statusPace == .background, "closing the notch slows the readings down")
 

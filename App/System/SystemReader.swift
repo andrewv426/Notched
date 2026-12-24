@@ -17,8 +17,9 @@ actor SystemReader {
     private static let diskInterval: Duration = .seconds(30)
 
     func read(detailed: Bool) -> SystemReading {
-        SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), traffic: Self.traffic(),
-                      details: detailed ? details() : nil)
+        let battery = Self.battery()
+        return SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), traffic: Self.traffic(),
+                             battery: battery, details: detailed ? details() : nil)
     }
 
     // MARK: Processor
@@ -113,7 +114,7 @@ actor SystemReader {
 
     private func details() -> SystemDetails {
         let heat = SystemDetails.Heat(rawValue: ProcessInfo.processInfo.thermalState.rawValue) ?? .normal
-        return SystemDetails(gpu: gpu(), heat: heat, battery: Self.battery(), disk: disk())
+        return SystemDetails(gpu: gpu(), heat: heat, disk: disk())
     }
 
     /// Nil when it was read moments ago.

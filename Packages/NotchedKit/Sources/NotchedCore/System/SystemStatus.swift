@@ -65,7 +65,11 @@ public struct SystemStatus: Equatable, Sendable {
     /// Bytes per second.
     public private(set) var download: Double?
     public private(set) var upload: Double?
+    public private(set) var battery: Battery?
     public private(set) var details = SystemDetails()
+
+    /// Whether Power's figure and history are watts. Without a watt sensor they are the battery's charge.
+    public var powerUsesWatts: Bool { watts != nil || battery == nil }
 
     private struct Sample: Equatable {
         let reading: SystemReading
@@ -73,6 +77,8 @@ public struct SystemStatus: Equatable, Sendable {
     }
 
     private var histories: [StatusMetric: SystemHistory] = [:]
+    /// The battery's charge, kept beside Power's watts so falling back never mixes units in one chart.
+    private var chargeHistory = SystemHistory()
     private var last: Sample?
     private let started: Instant
 
@@ -102,6 +108,7 @@ public struct SystemStatus: Equatable, Sendable {
         }
         memory = reading.memory
         watts = reading.watts
+        battery = reading.battery
         if let new = reading.details {
             let disk = new.disk ?? details.disk
             details = new
@@ -113,6 +120,7 @@ public struct SystemStatus: Equatable, Sendable {
         for (metric, value) in values {
             histories[metric, default: SystemHistory()].record(value, in: slot, bridging: follows)
         }
+        chargeHistory.record(battery?.charge, in: slot, bridging: follows)
     }
 
     private mutating func measure(from old: SystemReading, to new: SystemReading, over seconds: Double) {
@@ -147,7 +155,7 @@ public struct SystemStatus: Equatable, Sendable {
 
     /// The metrics this Mac has. Power needs a sensor or a battery.
     public var metrics: [StatusMetric] {
-        StatusMetric.allCases.filter { $0 != .power || watts != nil || details.battery != nil }
+        StatusMetric.allCases.filter { $0 != .power || watts != nil || battery != nil }
     }
 
     /// Down and up together, in bytes per second.
@@ -155,14 +163,25 @@ public struct SystemStatus: Equatable, Sendable {
         if let download, let upload { download + upload } else { nil }
     }
 
-    public func history(of metric: StatusMetric) -> SystemHistory { histories[metric] ?? SystemHistory() }
+    public func history(of metric: StatusMetric) -> SystemHistory {
+        metric == .power && !powerUsesWatts ? chargeHistory : histories[metric] ?? SystemHistory()
+    }
+
+    /// A value from the metric's history, with the unit the figure uses.
+    public func quantity(_ value: Double, for metric: StatusMetric) -> Quantity {
+        switch metric {
+        case .cpu, .memory, .storage: .percent(value)
+        case .power: powerUsesWatts ? .watts(value) : .percent(value)
+        case .network: .rate(value)
+        }
+    }
 
     /// What a full bar stands for. Shares fill it at 100%. Watts and traffic have no natural top, so
     /// theirs is the highest bar, with a floor that keeps an idle Mac from looking busy.
     public func chartTop(of metric: StatusMetric) -> Double {
         switch metric {
         case .cpu, .memory, .storage: 1
-        case .power: max(history(of: .power).peak ?? 0, 10)
+        case .power: powerUsesWatts ? max(history(of: .power).peak ?? 0, 10) : 1
         case .network: max(history(of: .network).peak ?? 0, 100_000)
         }
     }
@@ -172,7 +191,7 @@ public struct SystemStatus: Equatable, Sendable {
         switch metric {
         case .cpu: details.heat >= .hot
         case .memory: memory?.pressure == .critical
-        case .power: details.battery.map { $0.source == .battery && $0.charge <= 0.1 } ?? false
+        case .power: battery.map { $0.source == .battery && $0.charge <= 0.1 } ?? false
         case .storage: details.disk.map { $0.available < $0.total * 0.05 } ?? false
         case .network: false
         }
