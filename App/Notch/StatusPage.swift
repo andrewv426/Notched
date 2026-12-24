@@ -111,6 +111,7 @@ struct StatusPage: View {
     let send: (NotchEvent) -> Void
     /// The slot under the pointer.
     @State private var pointed: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -161,7 +162,9 @@ struct StatusPage: View {
             .padding(.horizontal, 20)
         }
         .padding(.top, 4)
-        .animation(Motion.swap, value: system)
+        .onChange(of: system.metric) { pointed = nil }
+        .animation(reduceMotion ? nil : Motion.swap, value: system.metric)
+        .animation(reduceMotion ? nil : Motion.swap, value: system.metrics)
     }
 
     private func tile(_ metric: StatusMetric) -> some View {
@@ -182,9 +185,10 @@ struct StatusPage: View {
                 Text(figure?.unit ?? "").font(.label(10)).foregroundStyle(Palette.tertiary)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.75)
         }
         .padding(.leading, 8)
+        .padding(.trailing, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 48)
         .selectedInRow(selected)
@@ -195,8 +199,9 @@ struct StatusPage: View {
     @ViewBuilder
     private var chart: some View {
         if system.metric == .storage {
-            let lit = Int(((system.details.disk?.usedShare ?? 0) * 60).rounded())
-            Notches(count: 60, lit: lit, head: lit > 0 ? lit - 1 : nil, majorEvery: 6, height: 34)
+            let share = min(max(system.details.disk?.usedShare ?? 0, 0), 1)
+            let reached = share > 0 ? min(Int((share * 60).rounded()), 60) : nil
+            Notches(count: 61, lit: reached ?? 0, head: reached, majorEvery: 6, height: 34)
                 .transition(.opacity)
         } else {
             HistoryBars(history: system.history(of: system.metric), top: system.chartTop(of: system.metric), pointed: $pointed)
@@ -209,7 +214,15 @@ struct StatusPage: View {
         let history = system.history(of: system.metric)
         if let pointed, history.slots.indices.contains(pointed) {
             let seconds = (history.slots.count - 1 - pointed) * 5
-            let when = seconds == 0 ? "Now" : seconds < 60 ? "\(seconds)s ago" : "\(seconds / 60)m \(seconds % 60)s ago"
+            let when = if seconds == 0 {
+                "Now"
+            } else if seconds < 60 {
+                "\(seconds)s ago"
+            } else if seconds.isMultiple(of: 60) {
+                "\(seconds / 60)m ago"
+            } else {
+                "\(seconds / 60)m \(seconds % 60)s ago"
+            }
             return "\(when), \(history.slots[pointed].map { system.metric.quantity($0).text } ?? "not measured")"
         }
         return history.peak.map { "5 min peak \(system.metric.quantity($0).text)" } ?? ""
@@ -242,7 +255,8 @@ private struct HistoryBars: View {
         GeometryReader { proxy in
             HStack(alignment: .bottom, spacing: 0) {
                 ForEach(bars) { bar in
-                    let height = risen || reduceMotion ? max((bar.value ?? 0) / top * proxy.size.height, 2) : 2
+                    let share = top > 0 ? min(max((bar.value ?? 0) / top, 0), 1) : 0
+                    let height = risen || reduceMotion ? max(share * proxy.size.height, 2) : 2
                     UnevenRoundedRectangle(topLeadingRadius: 1.5, topTrailingRadius: 1.5)
                         .fill(color(bar))
                         .frame(width: 4, height: height)
@@ -256,7 +270,7 @@ private struct HistoryBars: View {
             .frame(maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                if case .active(let at) = phase {
+                if case .active(let at) = phase, proxy.size.width > 0, !history.slots.isEmpty {
                     pointed = min(max(Int(at.x / proxy.size.width * Double(history.slots.count)), 0), newest)
                 } else {
                     pointed = nil
@@ -264,6 +278,7 @@ private struct HistoryBars: View {
             }
         }
         .onAppear { risen = true }
+        .onDisappear { pointed = nil }
         .accessibilityHidden(true)
     }
 

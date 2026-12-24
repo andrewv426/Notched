@@ -87,7 +87,7 @@ private struct DialFace: View {
 
     var body: some View {
         Canvas { context, canvas in
-            let c = canvas.width / 2, pen = canvas.width * (count > 8 ? 0.1 : 0.13)
+            let c = canvas.width / 2, pen = max(canvas.width * (count > 8 ? 0.1 : 0.13), 1.4)
             for i in 0..<count {
                 let a = 2 * .pi * Double(i) / Double(count) - .pi / 2
                 var notch = Path()

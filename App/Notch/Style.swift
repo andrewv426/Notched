@@ -41,10 +41,11 @@ struct Arrive: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .opacity(arrived ? 1 : 0)
+            .opacity(arrived || reduceMotion ? 1 : 0)
             .offset(y: arrived || reduceMotion ? 0 : -8)
             .blur(radius: arrived || reduceMotion ? 0 : 5)
             .onAppear {
+                guard !reduceMotion else { arrived = true; return }
                 withAnimation(.spring(response: 0.34, dampingFraction: 0.86).delay(0.03 + 0.04 * Double(order))) { arrived = true }
             }
     }

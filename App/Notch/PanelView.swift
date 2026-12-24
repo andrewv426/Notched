@@ -22,31 +22,36 @@ struct ExpandedPanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let wing = max((state.activeRect.width - state.geometry.notch.width) / 2, 0)
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 title
                     .id(state.page)
                     .transition(.opacity)
-                Spacer(minLength: state.geometry.notch.width)
-                if state.surface.mode == .editing {
-                    HStack(spacing: 6) {
-                        Text("minutes, then")
-                        GlyphIcon(.enter, size: 11)
+                    .padding(.leading, 20)
+                    .frame(width: wing, alignment: .leading)
+                Color.clear.frame(width: state.geometry.notch.width)
+                Group {
+                    if state.surface.mode == .editing {
+                        HStack(spacing: 6) {
+                            Text("minutes, then")
+                            GlyphIcon(.enter, size: 11)
+                        }
+                        .font(.label(11))
+                        .foregroundStyle(Palette.tertiary)
+                        .transition(.opacity)
+                    } else {
+                        Tabs(state: state) { page in
+                            let order = state.pages
+                            travel.forward = (order.firstIndex(of: page) ?? 0) > (order.firstIndex(of: state.page) ?? 0)
+                            send(.showPage(page))
+                        }
+                        .transition(.opacity)
                     }
-                    .font(.label(11))
-                    .foregroundStyle(Palette.tertiary)
-                    .transition(.opacity)
-                } else {
-                    Tabs(state: state) { page in
-                        let order = state.pages
-                        travel.forward = (order.firstIndex(of: page) ?? 0) > (order.firstIndex(of: state.page) ?? 0)
-                        send(.showPage(page))
-                    }
-                    .transition(.opacity)
                 }
+                .padding(.trailing, 14)
+                .frame(width: wing, alignment: .trailing)
             }
-            .padding(.leading, 20)
-            .padding(.trailing, 14)
             .frame(height: state.geometry.notch.height)
             .modifier(Arrive(order: 0))
 
@@ -110,7 +115,6 @@ struct StripLabel: View {
             .font(.label(12))
             .foregroundStyle(color)
             .lineLimit(1)
-            .fixedSize()
             .contentTransition(.opacity)
     }
 }
@@ -127,10 +131,10 @@ private struct Tabs: View {
                 Button { open(page) } label: {
                     icon(page)
                         .foregroundStyle(selected ? Palette.ink : Palette.tertiary)
-                        .frame(width: 28, height: 22)
+                        .frame(width: 25, height: 22)
                         .overlay(alignment: .topTrailing) {
                             if page == .agents, !selected, !state.agents.attention.isEmpty {
-                                Circle().fill(Palette.accent).frame(width: 5, height: 5).offset(x: -4, y: 3)
+                                Circle().fill(Palette.accent).frame(width: 5, height: 5).offset(x: -3, y: 3)
                             }
                         }
                         .selectedInRow(selected)

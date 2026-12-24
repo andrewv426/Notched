@@ -15,7 +15,7 @@ struct NotchView: View {
         let rect = state.activeRect
         let isOpen = state.layout == .expanded
         // closed, the shape swells a little under the pointer to say it can be clicked
-        let swell: CGFloat = !isOpen && state.capturesPointer ? 3 : 0
+        let swell: CGFloat = !isOpen && state.capturesPointer && !reduceMotion ? 3 : 0
         ZStack(alignment: .top) {
             Color.black
             content(for: state)
@@ -24,13 +24,14 @@ struct NotchView: View {
                     insertion: .opacity.animation(.easeOut(duration: 0.2).delay(isOpen ? 0 : 0.08)),
                     removal: .opacity.animation(.easeIn(duration: 0.1))))
         }
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : Motion.swap, value: state.layout)
         .frame(width: rect.width + 2 * swell, height: rect.height + swell, alignment: .top)
         .clipShape(NotchShape(radius: isOpen ? 28 : 10))
         .offset(x: rect.midX - state.geometry.canvas.midX)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(Palette.ink)
         .animation(reduceMotion ? .easeOut(duration: 0.15) : isOpen ? Motion.open : Motion.close, value: rect)
-        .animation(Motion.touch, value: swell)
+        .animation(reduceMotion ? nil : Motion.touch, value: swell)
         .contextMenu {
             if state.media.nowPlaying != nil {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
@@ -54,8 +55,13 @@ struct NotchView: View {
             ZStack(alignment: .topLeading) {
                 ForEach(sections.indices, id: \.self) { index in
                     let (page, rect) = sections[index]
+                    let compact = pages == [.timer, .agents]
                     let part: AgentWing.Part = !splitAgents ? .both : rect.midX < state.geometry.notch.midX ? .working : .review
-                    activity(page, state: state, part: part, compact: pages == [.timer, .agents])
+                    let leadingFlare: CGFloat = !compact && rect.minX == bounds.minX ? 8 : 0
+                    let trailingFlare: CGFloat = !compact && rect.maxX == bounds.maxX ? 8 : 0
+                    activity(page, state: state, part: part, compact: compact)
+                        .padding(.leading, leadingFlare)
+                        .padding(.trailing, trailingFlare)
                         .frame(width: rect.width, height: rect.height)
                         .overlay(alignment: .leading) {
                             if index > 0, sections[index - 1].rect.maxX == rect.minX {
@@ -109,8 +115,12 @@ struct NotchView: View {
                 .padding(.leading, 12)
                 .padding(.trailing, 6)
             } else {
-                HStack(spacing: 6) {
-                    TimerDial(countdown: state.countdown, done: done, size: 14)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        TimerDial(countdown: state.countdown, done: done, size: 14)
+                        TimerReadout(countdown: state.countdown, done: done)
+                    }
+                    .fixedSize()
                     TimerReadout(countdown: state.countdown, done: done)
                 }
             }

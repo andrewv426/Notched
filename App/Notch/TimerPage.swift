@@ -205,13 +205,15 @@ private struct RunFooter: View {
 
 private struct Caret: View {
     @State private var visible = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Capsule()
             .fill(Palette.accent)
             .frame(width: 2, height: 34)
-            .opacity(visible ? 1 : 0.1)
+            .opacity(visible || reduceMotion ? 1 : 0.1)
             .onAppear {
+                guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 0.5).repeatForever()) { visible = false }
             }
     }
