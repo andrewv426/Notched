@@ -437,3 +437,190 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         }
     }
 }
+
+/// Payloads trimmed from what each CLI's hooks sent in a real turn (Cursor's from its bundled schema).
+@Suite struct SubagentHooks {
+    private final class Inbox {
+        var records: [String: AgentRecord] = [:]
+        private var clock = wall0
+
+        func hook(_ json: String, _ tool: AgentTool = .claude, event: String? = nil) {
+            guard let input = HookInput.parse(Data(json.utf8), tool: tool, event: event) else { return }
+            clock += 1
+            let context = HookContext(tool: tool, pid: 1, pidStart: 1, host: nil)
+            for record in HookMapping.writes(input, context: context, wallNow: clock, previous: { records[$0] }) {
+                records[record.session] = record
+            }
+        }
+    }
+
+    private func claude(_ name: String, agent: String? = nil, extra: String = "") -> String {
+        let id = agent.map { #","agent_id":"\#($0)","agent_type":"general-purpose""# } ?? ""
+        return #"{"session_id":"s","cwd":"/r","hook_event_name":"\#(name)"\#(id)\#(extra)}"#
+    }
+
+    @Test(arguments: [AgentTool.claude, .codex])
+    func aSubagentGetsItsOwnRecordAndLeavesItsParentsStatusAlone(tool: AgentTool) {
+        let inbox = Inbox()
+        inbox.hook(claude("UserPromptSubmit"), tool)
+        inbox.hook(claude("SubagentStart", agent: "a1"), tool)
+        inbox.hook(claude("SubagentStart", agent: "a2"), tool)
+        #expect(inbox.records["a1"]?.parent == "s" && inbox.records["a1"]?.status == .working)
+        inbox.hook(claude("PermissionRequest", agent: "a1", extra: #","tool_name":"Bash","tool_input":{"command":"curl x"}"#), tool)
+        #expect(inbox.records["a1"]?.status == .permission && inbox.records["a1"]?.toolDetail == "curl x")
+        #expect(inbox.records["a2"]?.status == .working)
+        #expect(inbox.records["s"]?.status == .working)
+        inbox.hook(claude("PostToolUse", agent: "a1", extra: #","tool_name":"Bash""#), tool)
+        #expect(inbox.records["a1"]?.status == .working)
+        inbox.hook(claude("SubagentStop", agent: "a1"), tool)
+        #expect(inbox.records["a1"]?.status == .done && inbox.records["s"]?.status == .working)
+    }
+
+    @Test func aStoppedSubagentIsNotReopenedByItsLateToolEvent() {
+        let inbox = Inbox()
+        inbox.hook(claude("UserPromptSubmit"))
+        inbox.hook(claude("SubagentStart", agent: "a1"))
+        inbox.hook(claude("Stop"))
+        inbox.hook(claude("SubagentStop", agent: "a1"))
+        inbox.hook(claude("PostToolUse", agent: "a1", extra: #","tool_name":"SubagentHandback""#))
+        #expect(inbox.records["a1"]?.status == .done && inbox.records["s"]?.status == .done)
+    }
+
+    @Test func withoutAStartEventASubagentsHooksStillCountForItsParent() {
+        let inbox = Inbox()
+        inbox.hook(claude("UserPromptSubmit"))
+        inbox.hook(claude("PermissionRequest", agent: "a1", extra: #","tool_name":"Bash""#))
+        inbox.hook(claude("SubagentStop", agent: "a1"))
+        #expect(inbox.records.keys.sorted() == ["s"] && inbox.records["s"]?.status == .permission)
+    }
+
+    @Test func aLaunchResultNamesItsSubagent() {
+        let inbox = Inbox()
+        inbox.hook(claude("SubagentStart", agent: "a1"))
+        #expect(inbox.records["a1"]?.name == "general-purpose")
+        inbox.hook(claude("PostToolUse", extra: #","tool_name":"Agent","tool_response":{"agentId":"a1","description":"Run the tests"}"#))
+        inbox.hook(claude("PreToolUse", agent: "a1", extra: #","tool_name":"Bash""#))
+        #expect(inbox.records["a1"]?.name == "Run the tests")
+    }
+
+    @Test func antigravitysChildConversationBelongsToItsRoot() {
+        let inbox = Inbox()
+        func agy(_ event: String, _ conversation: String, extra: String = "") {
+            inbox.hook(#"{"conversationId":"\#(conversation)","rootConversationId":"root","cwd":"/a"\#(extra)}"#,
+                       .antigravity, event: event)
+        }
+        agy("PreInvocation", "root")
+        agy("PreInvocation", "child")
+        agy("PostToolUse", "child", extra: #","toolCall":{"name":"run_command","args":{"CommandLine":"echo one"}}"#)
+        #expect(inbox.records["root"]?.parent == nil && inbox.records["root"]?.toolName == nil)
+        #expect(inbox.records["child"]?.parent == "root" && inbox.records["child"]?.toolDetail == "echo one")
+        agy("Stop", "child")
+        #expect(inbox.records["child"]?.status == .done && inbox.records["root"]?.status == .working)
+    }
+
+    @Test func cursorsSubagentEventsNameTheirParent() {
+        let inbox = Inbox()
+        inbox.hook(#"{"conversation_id":"p","hook_event_name":"beforeSubmitPrompt","workspace_roots":["/w"]}"#, .cursor)
+        inbox.hook(#"{"conversation_id":"p","hook_event_name":"subagentStart","subagent_id":"c","parent_conversation_id":"p","subagent_type":"shell","task":"Run echo one"}"#, .cursor)
+        #expect(inbox.records["c"]?.parent == "p" && inbox.records["c"]?.name == "Run echo one")
+        inbox.hook(#"{"conversation_id":"p","hook_event_name":"subagentStop","subagent_id":"c","parent_conversation_id":"p","status":"error"}"#, .cursor)
+        #expect(inbox.records["c"]?.status == .failed && inbox.records["p"]?.status == .working)
+    }
+
+    @Test func aRecordWrittenBeforeSubagentsStillReads() throws {
+        let old = #"{"v":1,"tool":"claude","session":"s","status":"working","since":1,"updated":1,"ended":false}"#
+        let record = try JSONDecoder().decode(AgentRecord.self, from: Data(old.utf8))
+        #expect(record.parent == nil && record.name == nil)
+    }
+}
+
+@Suite struct SubagentsInTheNotch {
+    private func child(_ name: String, _ status: AgentStatus, of parent: String = "p", since: Double = 1,
+                       detail: String? = "npm test") -> AgentSession {
+        let record = AgentRecord(tool: .claude, session: name, cwd: "/r", status: status, toolName: "Bash",
+                                 since: wall0 + since, updated: wall0 + since, ended: false, pid: 1, pidStart: 1,
+                                 host: "com.apple.Terminal", toolDetail: detail, parent: parent)
+        return AgentSession(record: record, liveness: .alive, wallNow: wall0 + since, now: secs(since))
+    }
+
+    private func entry(_ s: NotchState) -> AgentEntry? { s.agents.groups.first?.entries.first }
+
+    @Test func subagentsFoldUnderTheirSessionAndCountOnce() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .working), child("b", .done)]), at: secs(1))
+        #expect(s.wings == [.agentsBusy(count: 1)])
+        #expect(s.agents.visible.map(\.id) == [id("p")])
+        #expect(entry(s)?.subagents.map(\.id) == [id("a"), id("b")])
+        #expect(entry(s)?.working == 1 && entry(s)?.shown.isEmpty == true)
+        s.reduce(.agentSubagentsToggled(id("p")), at: secs(2))
+        #expect(entry(s)?.shown.count == 2)
+        s.reduce(.agentSubagentsToggled(id("p")), at: secs(3))
+        #expect(entry(s)?.shown.isEmpty == true)
+    }
+
+    @Test func aSubagentThatNeedsTheUserShowsWhileCollapsed() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .permission), child("b", .working)]), at: secs(1))
+        #expect(s.agents.groups.map(\.kind) == [.needsYou])
+        #expect(entry(s)?.shown.map(\.id) == [id("a")])
+        #expect(s.wings == [.agentAttention(s.agents.attention[0], others: 0)])
+        #expect(s.agents.attention.map(\.id) == [id("a")])
+        s.reduce(.agentDismissed(id("a")), at: secs(2))
+        #expect(entry(s)?.shown.map(\.id) == [id("a")])
+        #expect(s.wings == [.agentsBusy(count: 1)] && s.agents.tone == .permission)
+    }
+
+    @Test func thePermissionEchoOnTheParentIsNotCountedTwice() {
+        var s = launched()
+        s.reduce(.agents([session("p", .permission), child("a", .permission)]), at: secs(1))
+        #expect(s.agents.attention.map(\.id) == [id("a")])
+        #expect(entry(s)?.session.status == .working)
+    }
+
+    @Test func aFinishedSubagentCallsForNothing() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .done), child("b", .failed)]), at: secs(1))
+        #expect(s.agents.attention.isEmpty && s.agents.toReview.isEmpty)
+    }
+
+    @Test func clearingASessionTakesItsFinishedSubagentsAndAskingBringsItBack() {
+        var s = launched()
+        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .working)]), at: secs(1))
+        s.reduce(.agentsFinishedCleared, at: secs(2))
+        #expect(s.agents.visible.isEmpty)
+        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .permission, since: 3)]), at: secs(3))
+        #expect(s.agents.visible.map(\.id) == [id("p")])
+        #expect(entry(s)?.subagents.map(\.id) == [id("b")])
+    }
+
+    @Test func clickingTheSessionAnswersForItsSubagents() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .permission)]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        s.reduce(.agentActivated(id("p")), at: secs(3))
+        #expect(s.agents.attention.isEmpty)
+        #expect(s.agents.focusRequest?.session == id("p"))
+    }
+
+    @Test func clickingASubagentBringsItsAppForward() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .permission)]), at: secs(1))
+        s.reduce(.agentActivated(id("a")), at: secs(2))
+        #expect(s.agents.focusRequest == AgentFocusRequest(session: id("a"), host: "com.apple.Terminal", at: secs(2)))
+    }
+
+    @Test func subagentsLeaveWithTheirSession() {
+        var s = launched()
+        s.reduce(.agents([child("a", .working), child("b", .permission)]), at: secs(1))
+        #expect(s.agents.visible.isEmpty && s.layout == .dormant)
+    }
+
+    @Test func thePanelGrowsToFitTheUnfoldedList() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .working), child("b", .working)]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        let folded = s.activeRect.height
+        s.reduce(.agentSubagentsToggled(id("p")), at: secs(3))
+        #expect(s.activeRect.height > folded && geometry.canvas.contains(s.activeRect))
+    }
+}

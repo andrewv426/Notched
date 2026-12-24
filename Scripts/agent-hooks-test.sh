@@ -35,8 +35,8 @@ ok "install finds no agent and changes nothing"
 # Claude Code
 C=$NOTCHED_CLAUDE_SETTINGS
 $HOOKS install claude >/dev/null
-[[ $(ours "$C") == 9 ]] || fail "install into a missing settings file adds 9 hook entries, got $(ours "$C")"
-[[ $(events "$C") == "UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,PostToolUseFailure,Notification,Stop,StopFailure,SessionEnd" ]] \
+[[ $(ours "$C") == 11 ]] || fail "install into a missing settings file adds 11 hook entries, got $(ours "$C")"
+[[ $(events "$C") == "UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,PostToolUseFailure,Notification,SubagentStart,SubagentStop,Stop,StopFailure,SessionEnd" ]] \
   || fail "the events are the snippet's, got $(events "$C")"
 ok "install creates settings.json with one entry per event"
 [[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper is copied to the stable path"
@@ -46,7 +46,7 @@ ok "print shows exactly what install writes"
 
 before=$(shasum "$C")
 [[ $($HOOKS install claude) == *"unchanged"* ]] || fail "a second install reports no change"
-[[ $(shasum "$C") == "$before" && $(ours "$C") == 9 && $(backups "$C") == 0 ]] \
+[[ $(shasum "$C") == "$before" && $(ours "$C") == 11 && $(backups "$C") == 0 ]] \
   || fail "a second install leaves the file byte-identical, with no backup"
 ok "install is idempotent"
 
@@ -64,7 +64,7 @@ cat >"$C" <<'JSON'
 JSON
 original=$(jq . "$C")
 $HOOKS install claude >/dev/null
-[[ $(ours "$C") == 9 ]] || fail "install beside other hooks adds 9 entries"
+[[ $(ours "$C") == 11 ]] || fail "install beside other hooks adds 11 entries"
 [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$C") == "say done" \
    && $(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$C") == "./guard.sh" ]] \
   || fail "the user's own hooks stay first"
@@ -74,7 +74,7 @@ $HOOKS install claude >/dev/null
 [[ $(backups "$C") == 1 ]] || fail "changing an existing file saves one backup"
 ok "install keeps the user's hooks and settings, and backs the file up"
 $HOOKS install claude >/dev/null
-[[ $(ours "$C") == 9 && $(backups "$C") == 1 ]] || fail "reinstalling beside other hooks changes nothing"
+[[ $(ours "$C") == 11 && $(backups "$C") == 1 ]] || fail "reinstalling beside other hooks changes nothing"
 ok "install beside other hooks is idempotent"
 
 $HOOKS uninstall claude >/dev/null
@@ -103,8 +103,8 @@ cat >"$X" <<'JSON'
 JSON
 original=$(jq . "$X")
 out=$($HOOKS install codex)
-[[ $(ours "$X") == 7 ]] || fail "install adds 7 Codex hook entries, got $(ours "$X")"
-[[ $(events "$X") == "Stop,UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,Interrupt,SessionEnd" ]] \
+[[ $(ours "$X") == 9 ]] || fail "install adds 9 Codex hook entries, got $(ours "$X")"
+[[ $(events "$X") == "Stop,UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,SubagentStart,SubagentStop,Interrupt,SessionEnd" ]] \
   || fail "the Codex events are the snippet's, got $(events "$X")"
 [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$X") == "notify-send done" ]] || fail "the user's Codex hook stays first"
 [[ $(jq '.hooks.SessionEnd[0].hooks[0].timeout' "$X") == 3 ]] || fail "SessionEnd stays within Codex's 3 s cap"
@@ -123,8 +123,8 @@ cat >"$U" <<'JSON'
 JSON
 original=$(jq . "$U")
 $HOOKS install cursor >/dev/null
-[[ $(jq '[.hooks[][] | select(.command | contains("Notched/bin/notched-agent"))] | length' "$U") == 6 ]] \
-  || fail "install adds 6 Cursor hook entries"
+[[ $(jq '[.hooks[][] | select(.command | contains("Notched/bin/notched-agent"))] | length' "$U") == 8 ]] \
+  || fail "install adds 8 Cursor hook entries"
 [[ $(jq -r '.hooks.stop[0].command' "$U") == "./audit.sh" && $(jq -r '.hooks.afterFileEdit[0].command' "$U") == "./format.sh" ]] \
   || fail "the user's Cursor hooks are kept, first"
 [[ $(jq .version "$U") == 1 ]] || fail "the Cursor file keeps version 1"

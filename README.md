@@ -9,7 +9,7 @@ A timer that lives in your MacBook's notch.
 - **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
 - **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: the dial turns orange and pulses until you open the notch.
-- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
+- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. A session with subagents says how many are working; the button beside it unfolds them, and one that needs you shows even while they are folded. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
 - **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button beside the player's name. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - **Your Mac.** The Status page shows CPU, memory, power, storage and network. Pick one for its last five minutes and its details, such as load per kind of core, swap, battery health, or the watts the whole Mac draws. A figure turns orange only when it needs you: the Mac runs hot, memory is critically short, the battery is at 10% or less, or the disk has under 5% free.
@@ -51,7 +51,16 @@ What each agent can show:
 - Cursor: working, done, failed. Cursor has no hook for a permission prompt, so a Cursor agent waiting on you reads as working.
 - Antigravity: working, done, failed. It has no hook for a permission prompt or for the session ending, so a closed session leaves when its process exits.
 
-`install` saves a backup of each file before changing it, and running it twice changes nothing. `Scripts/agent-hooks-live.sh` runs one short real turn in each installed agent with temporary hooks and checks what each one reported. Each hook runs `notched-agent`, which writes one local file per session to `~/Library/Application Support/Notched/agents`. The file includes the latest status and short excerpts of prompt or tool text when supplied by the hook.
+Subagents are listed under the session that started them, from what each agent's hooks report:
+
+- Claude Code and Codex: working, needs permission, done. Claude Code names one by its type, and by its task once the launch is reported; Codex gives no name.
+- Antigravity: working, done. No name.
+- Cursor: working, done, failed, named by its task. This follows Cursor's hook schema and has not been run against a signed-in Cursor.
+- T3 Code's delegated threads stay sessions of their own: their hooks carry no parent. Subagents an agent starts itself inside a T3 thread are grouped.
+
+A subagent stopped with Esc may send no stop event, and then reads as working until its session ends. If you installed the hooks before subagents were listed, run `Scripts/agent-hooks.sh install` again with the new app, and trust the two new Codex hooks in `/hooks`. Until then subagents show as before.
+
+`install` saves a backup of each file before changing it, and running it twice changes nothing. `Scripts/agent-hooks-live.sh` runs one short real turn in each installed agent with temporary hooks and checks what each one reported. Each hook runs `notched-agent`, which writes one local file per session and per subagent to `~/Library/Application Support/Notched/agents`. The file includes the latest status and short excerpts of prompt or tool text when supplied by the hook.
 
 Opening the notch clears nothing. A finished turn stays until you clear it: the × on its row, Clear on the Completed group, or clicking the row to bring its app forward. The × on a waiting agent stops it pulsing in the closed notch but keeps its row until it moves on. A session whose agent is gone (its process exited, or the agent ended the session) leaves at once, whatever its status. A session with no recorded process leaves after six hours without a report.
 

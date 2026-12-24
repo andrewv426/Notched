@@ -5,7 +5,7 @@ import SwiftUI
 enum Glyph {
     case timer, agents, status
     case reset, previous, next
-    case save, check, close, enter, branch
+    case save, check, close, enter, branch, chevron
     case key, question, alert
     case speaker, speakerLow, speakerOff
 
@@ -52,6 +52,7 @@ enum Glyph {
             line((11.5, 8.5), (11.5, 13.5))
             line((9, 11), (14, 11))
         case .check: line((3, 8.5), (6.5, 12), (13, 4.5))
+        case .chevron: line((3.5, 6), (8, 10.5), (12.5, 6))
         case .close:
             line((4.5, 4.5), (11.5, 11.5))
             line((11.5, 4.5), (4.5, 11.5))

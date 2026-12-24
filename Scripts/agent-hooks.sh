@@ -66,7 +66,7 @@ snippet() {
         {hooks: {
           UserPromptSubmit: always, PreToolUse: any_tool, PermissionRequest: any_tool,
           PostToolUse: any_tool, PostToolUseFailure: any_tool, Notification: always,
-          Stop: always, StopFailure: always, SessionEnd: always
+          SubagentStart: always, SubagentStop: always, Stop: always, StopFailure: always, SessionEnd: always
         }}' ;;
     codex)
       # Codex caps a SessionEnd hook at 3 s.
@@ -76,7 +76,7 @@ snippet() {
         def always: [{hooks: [entry(5)]}];
         {hooks: {
           UserPromptSubmit: always, PreToolUse: any_tool, PermissionRequest: any_tool,
-          PostToolUse: any_tool, Stop: always, Interrupt: [{hooks: [entry(3)]}],
+          PostToolUse: any_tool, SubagentStart: always, SubagentStop: always, Stop: always, Interrupt: [{hooks: [entry(3)]}],
           SessionEnd: [{hooks: [entry(3)]}]
         }}' ;;
     cursor)
@@ -84,7 +84,8 @@ snippet() {
         def always: [{command: $c, timeout: 5}];
         {version: 1, hooks: {
           beforeSubmitPrompt: always, preToolUse: always, postToolUse: always,
-          postToolUseFailure: always, stop: always, sessionEnd: always
+          postToolUseFailure: always, subagentStart: always, subagentStop: always,
+          stop: always, sessionEnd: always
         }}' ;;
     antigravity)
       # No PreToolUse: Antigravity reads its stdout as a permission decision.

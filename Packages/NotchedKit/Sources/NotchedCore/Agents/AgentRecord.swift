@@ -75,10 +75,14 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var host: String?
     public var promptPreview: String?
     public var toolDetail: String?
+    /// The session that started this one, for a subagent. Only ever set from what a hook reported.
+    public var parent: String?
+    /// What a subagent is called: its type or its task, where the agent says.
+    public var name: String?
 
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
                 since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
-                promptPreview: String? = nil, toolDetail: String? = nil) {
+                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -93,6 +97,8 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.host = host
         self.promptPreview = promptPreview
         self.toolDetail = toolDetail
+        self.parent = parent
+        self.name = name
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never

@@ -30,6 +30,8 @@ public enum NotchEvent: Equatable, Sendable {
     case agentDismissed(AgentSessionID)
     /// Clear on the Agents page's Completed group: every finished turn leaves.
     case agentsFinishedCleared
+    /// The disclosure on an Agents row: its subagents unfold or fold away.
+    case agentSubagentsToggled(AgentSessionID)
     /// A chip in the open notch's top strip was clicked. The music page only while something plays.
     case showPage(PanelPage)
 
@@ -204,6 +206,8 @@ public struct NotchState: Equatable, Sendable {
             agents.dismiss(id)
         case .agentsFinishedCleared:
             agents.clearFinished()
+        case .agentSubagentsToggled(let id):
+            agents.toggleSubagents(of: id)
         case .showPage(let p):
             if surface.isOpen, p != .music || media.nowPlaying != nil {
                 page = p

@@ -63,13 +63,23 @@ struct AgentPage: View {
                         ForEach(groups) { group in
                             VStack(alignment: .leading, spacing: 0) {
                                 header(group.kind).frame(height: AgentListMetrics.header)
-                                ForEach(group.sessions) { session in
-                                    AgentRow(session: session, now: .now,
+                                ForEach(group.entries) { entry in
+                                    let session = entry.session
+                                    AgentRow(session: session, entry: entry, now: .now,
                                              dismissable: session.status != .working && !agents.isDismissed(session),
                                              open: { send(.agentActivated(session.id)) },
+                                             toggle: { send(.agentSubagentsToggled(session.id)) },
                                              dismiss: { send(.agentDismissed(session.id)) })
                                         .frame(height: AgentListMetrics.row)
                                         .transition(.blurReplace)
+                                    ForEach(entry.shown) { child in
+                                        SubagentRow(session: child, now: .now,
+                                                    dismissable: child.status.needsInput && !agents.isDismissed(child),
+                                                    open: { send(.agentActivated(child.id)) },
+                                                    dismiss: { send(.agentDismissed(child.id)) })
+                                            .frame(height: AgentListMetrics.subagent)
+                                            .transition(.blurReplace)
+                                    }
                                 }
                             }
                             .transition(.blurReplace)
@@ -104,7 +114,50 @@ struct AgentPage: View {
     }
 }
 
-private struct AgentRow: View {
+private struct DismissButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            GlyphIcon(.close, size: 11, pen: 1.8)
+                .foregroundStyle(Palette.tertiary)
+                .frame(width: 26, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1.15))
+        .help("Clear this notification")
+        .accessibilityLabel("Clear this notification")
+    }
+}
+
+/// Folds and unfolds a session's subagents. Its own button, so the row still opens the agent's app.
+private struct Disclosure: View {
+    let entry: AgentEntry
+    let action: () -> Void
+
+    var body: some View {
+        let total = entry.subagents.count
+        let title = entry.working > 0 ? "\(entry.working) of \(total) working" : "\(total) subagent\(total == 1 ? "" : "s")"
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title).font(.label(11).monospacedDigit())
+                GlyphIcon(.chevron, size: 10, pen: 2)
+                    .rotationEffect(.degrees(entry.isExpanded ? 180 : 0))
+            }
+            .foregroundStyle(Palette.secondary)
+            .padding(.horizontal, 8)
+            .frame(height: 23)
+            .background(Palette.fill, in: Capsule())
+            .contentShape(Rectangle())
+            .fixedSize()
+        }
+        .buttonStyle(Touch(hoverScale: 1.05))
+        .help(entry.isExpanded ? "Hide subagents" : "Show subagents")
+        .accessibilityLabel("\(title), \(entry.isExpanded ? "expanded" : "collapsed")")
+    }
+}
+
+private struct SubagentRow: View {
     let session: AgentSession
     let now: Instant
     let dismissable: Bool
@@ -114,18 +167,56 @@ private struct AgentRow: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            row
-            if dismissable {
-                Button(action: dismiss) {
-                    GlyphIcon(.close, size: 11, pen: 1.8)
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    StatusBadge(status: session.status)
+                        .frame(width: 13, height: 13)
+                    Text(session.name ?? "Subagent")
+                        .font(.label(12, .medium))
+                        .frame(maxWidth: 130, alignment: .leading)
+                        .fixedSize()
+                    Text(session.detail)
+                        .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
+                        .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(session.elapsed(at: now))
+                        .font(.label(11).monospacedDigit())
                         .foregroundStyle(Palette.tertiary)
-                        .frame(width: 26, height: 26)
-                        .contentShape(Rectangle())
+                        .fixedSize()
                 }
-                .buttonStyle(Touch(hoverScale: 1.15))
-                .help("Clear this notification")
-                .accessibilityLabel("Clear this notification")
+                .lineLimit(1)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(Touch(hoverScale: 1))
+            .help("Bring \(session.id.tool.name)'s app to the front")
+            if dismissable { DismissButton(action: dismiss) }
+        }
+        // Indented to where the session's name starts.
+        .padding(.leading, 16)
+        .padding(.trailing, dismissable ? 2 : 8)
+        .frame(maxHeight: .infinity)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.fill.opacity(hovering ? 1 : 0)))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+private struct AgentRow: View {
+    let session: AgentSession
+    let entry: AgentEntry
+    let now: Instant
+    let dismissable: Bool
+    let open: () -> Void
+    let toggle: () -> Void
+    let dismiss: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 2) {
+            row
+            if !entry.subagents.isEmpty { Disclosure(entry: entry, action: toggle).padding(.leading, 4) }
+            if dismissable { DismissButton(action: dismiss) }
         }
         .padding(.leading, 8)
         .padding(.trailing, dismissable ? 2 : 8)
@@ -190,21 +281,24 @@ private struct AgentTile: View {
             .frame(width: 28, height: 28)
             .background(Palette.fillHover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
-                badge
+                StatusBadge(status: session.status)
                     .frame(width: 13, height: 13)
                     .background(Circle().fill(.black).padding(-2))
                     .offset(x: 5, y: 5)
             }
     }
+}
 
-    @ViewBuilder
-    private var badge: some View {
-        if session.status == .working {
+private struct StatusBadge: View {
+    let status: AgentStatus
+
+    var body: some View {
+        if status == .working {
             WorkingDial(size: 12)
         } else {
             Circle()
-                .fill(session.status.wantsUser ? Palette.accent : Palette.ink)
-                .overlay(GlyphIcon(session.status.glyph, size: 8.5, pen: 2.4).foregroundStyle(.black))
+                .fill(status.wantsUser ? Palette.accent : Palette.ink)
+                .overlay(GlyphIcon(status.glyph, size: 8.5, pen: 2.4).foregroundStyle(.black))
         }
     }
 }
