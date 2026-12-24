@@ -7,6 +7,7 @@ extension PanelPage {
         case .timer: "Timer"
         case .music: "Music"
         case .agents: "Agents"
+        case .status: "Status"
         }
     }
 }
@@ -35,7 +36,7 @@ struct ExpandedPanel: View {
                     .font(.label(11))
                     .foregroundStyle(Palette.tertiary)
                     .transition(.opacity)
-                } else if state.pages.count > 1 {
+                } else {
                     Tabs(state: state) { page in
                         let order = state.pages
                         travel.forward = (order.firstIndex(of: page) ?? 0) > (order.firstIndex(of: state.page) ?? 0)
@@ -71,7 +72,7 @@ struct ExpandedPanel: View {
                     if playing.player.savesToPlaylists { SaveButton(saving: state.saving, send: send) }
                 }
             }
-        case .agents: StripLabel("Agents")
+        case .agents, .status: StripLabel(state.page.title)
         }
     }
 
@@ -90,6 +91,7 @@ struct ExpandedPanel: View {
             }
             .animation(Motion.swap, value: state.saving.isPicking)
         case .agents: AgentPage(agents: state.agents, send: send)
+        case .status: StatusPage(system: state.system, send: send)
         }
     }
 }
@@ -149,6 +151,7 @@ private struct Tabs: View {
         case .timer: GlyphIcon(.timer)
         case .music: Bars(playing: state.media.nowPlaying?.isPlaying == true, height: 11)
         case .agents: GlyphIcon(.agents)
+        case .status: GlyphIcon(.status)
         }
     }
 }

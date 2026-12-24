@@ -58,7 +58,7 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
         var s = playing()
         #expect(s.wings == [.music])
         #expect(s.layout == .music)
-        #expect(s.pages == [.timer, .music])
+        #expect(s.pages == [.timer, .music, .status])
         s.reduce(.pointerDown(onNotch), at: secs(1))
         #expect(s.page == .music)
     }
@@ -71,14 +71,14 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
         s.reduce(.tick, at: secs(10).advanced(by: Media.linger))
         #expect(s.layout == .dormant)
         #expect(s.media.nowPlaying != nil)
-        #expect(s.pages == [.timer, .music])
+        #expect(s.pages == [.timer, .music, .status])
         #expect(s.nextDeadline == nil)
     }
 
     @Test func somethingAlreadyPausedAtLaunchDoesNotTakeTheWings() {
         let s = playing(track(playing: false))
         #expect(s.layout == .dormant)
-        #expect(s.pages == [.timer, .music])
+        #expect(s.pages == [.timer, .music, .status])
     }
 
     @Test func aGapBetweenTracksDoesNotFlicker() {
@@ -100,7 +100,7 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
         s.reduce(.tick, at: secs(10).advanced(by: Media.vanishGrace))
         #expect(s.media.nowPlaying == nil)
         #expect(s.page == .timer)
-        #expect(s.pages == [.timer])
+        #expect(s.pages == [.timer, .status])
         s.reduce(.pointerDown(farAway), at: secs(13))
         #expect(s.layout == .dormant)
     }
@@ -121,7 +121,7 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
         #expect(s.layout == .combined)
         s.reduce(.pointerDown(onNotch), at: secs(2))
         #expect(s.page == .timer)
-        #expect(s.pages == [.timer, .music])
+        #expect(s.pages == [.timer, .music, .status])
         s.reduce(.showPage(.music), at: secs(3))
         #expect(s.page == .music)
         s.reduce(.timer(.reset), at: secs(4))

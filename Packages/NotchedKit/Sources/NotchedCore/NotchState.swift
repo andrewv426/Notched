@@ -44,6 +44,11 @@ public enum NotchEvent: Equatable, Sendable {
     /// yt-rust's answer to the link request with this id.
     case playlistReply(Int, LinkReply)
 
+    /// The Mac's own counters and levels, as just read.
+    case system(SystemReading)
+    /// A figure on the Status page was clicked: show its chart and details.
+    case showMetric(StatusMetric)
+
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
     /// itself; it exists to trigger the settle that follows every event.
@@ -68,6 +73,8 @@ public enum PanelPage: Equatable, Sendable {
     case timer
     case music
     case agents
+    /// How the Mac itself is doing. Always there, but never in the closed notch.
+    case status
 }
 
 /// one activity shown in the closed notch
@@ -94,8 +101,9 @@ public enum WingContent: Equatable, Sendable {
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
-/// `ringing`, `agents.focusRequest`, `media.request`, `saving.request`): there are no effect values
-/// and no callbacks out of the domain, so replaying an event or reconciling twice converges.
+/// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
+/// effect values and no callbacks out of the domain, so replaying an event or reconciling twice
+/// converges.
 public struct NotchState: Equatable, Sendable {
     public private(set) var countdown: Countdown
     public private(set) var entry: DurationEntry
@@ -111,6 +119,7 @@ public struct NotchState: Equatable, Sendable {
     public private(set) var agents: AgentBoard
     public private(set) var media: Media
     public private(set) var saving: PlaylistSave
+    public private(set) var system: SystemStatus
     /// Chosen each time the notch opens: the page of whatever the wings showed (agents calling for
     /// the user, or music), otherwise the timer.
     public private(set) var page: PanelPage
@@ -129,6 +138,7 @@ public struct NotchState: Equatable, Sendable {
         agents = AgentBoard(launchedAt: now)
         media = Media()
         saving = PlaylistSave()
+        system = SystemStatus(now: now)
         page = .timer
     }
 
@@ -209,6 +219,10 @@ public struct NotchState: Equatable, Sendable {
             if surface.isOpen, page == .music { saving.perform(action, playing: media.nowPlaying) }
         case .playlistReply(let id, let reply):
             saving.receive(reply, for: id)
+        case .system(let reading):
+            system.report(reading, at: now)
+        case .showMetric(let metric):
+            system.show(metric)
         case .screensChanged(let g):
             geometry = g
         case .tick:
@@ -269,7 +283,13 @@ public struct NotchState: Equatable, Sendable {
     /// The shape's current rect on screen.
     public var activeRect: CGRect {
         let layout = layout
-        if layout == .expanded, page == .agents { return geometry.panel(body: agentsBody) }
+        if layout == .expanded {
+            switch page {
+            case .agents: return geometry.panel(body: agentsBody)
+            case .status: return geometry.panel(body: NotchGeometry.Metrics.statusBody)
+            case .timer, .music: break
+            }
+        }
         return layout.showsActivityStrip ? geometry.activityRect(for: activityPages) : geometry.activeRect(for: layout)
     }
 
@@ -293,10 +313,13 @@ public struct NotchState: Equatable, Sendable {
     }
 
     /// The pages the open notch offers, in the order of their chips: the timer always, music while
-    /// something plays, agents while any are listed.
+    /// something plays, agents while any are listed, and the Mac's status always.
     public var pages: [PanelPage] {
-        [.timer] + (media.nowPlaying == nil ? [] : [.music]) + (agents.visible.isEmpty ? [] : [.agents])
+        [.timer] + (media.nowPlaying == nil ? [] : [.music]) + (agents.visible.isEmpty ? [] : [.agents]) + [.status]
     }
+
+    /// How often to read the Mac's counters.
+    public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }
 
     /// The panel is key exactly while the user is typing a custom length.
     public var wantsKeyFocus: Bool { surface.mode == .editing }

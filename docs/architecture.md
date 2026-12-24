@@ -8,6 +8,8 @@ The notch also shows what music is playing and controls it. The player is anothe
 
 The notch also shows coding agents. They are other processes that Notched does not own: they start before it, outlive it, crash and get killed. So every agent input has to converge on "this is each session's status now", never on "an event happened".
 
+The notch also shows how the Mac is doing. The kernel hands out counters that only grow, some 32 bits wide, so a figure such as CPU load exists only between two readings, and sleep puts hours between them.
+
 Constraints: Swift 6 strict concurrency; an agent app (`LSUIElement`); the notch rect comes from `NSScreen.safeAreaInsets` and the auxiliary top areas, with a fallback for screens without one; the panel must not take menu-bar clicks while closed; and the deployment target is macOS 26 so the app runs in the `flotion-test` VM.
 
 ## Usage (caller's view)
@@ -52,6 +54,9 @@ flowchart LR
   S -- "media.request" --> MS[MediaSink]
   MS -- "perl … send / seek" --> MR2[the player]
   MS -- "set volume" --> CA
+  SR["SystemReader: kernel, IOKit, disk"] --> SS[SystemSampler]
+  SS -- ".system(reading)" --> C
+  S -- "statusPace" --> SS
   S -. "observed" .-> V
 ```
 
@@ -77,6 +82,8 @@ flowchart LR
 
 **Music is a report plus an expectation.** `AdapterSource` runs the vendored adapter's `stream` in `/usr/bin/perl`, parses each JSON line with `AdapterStream` (pure, in the package, diff lines merged into the last full payload), converts the adapter's wall-clock timestamp to an instant, and sends `.nowPlaying`. `Media` keeps the last report; the position is derived from an anchor (position, instant, rate), like the countdown's deadline. A refresh that predicts the same position within 0.5 s changes nothing, so the adapter's periodic updates never reach SwiftUI. A report of nothing playing waits 1.5 s before it counts, which bridges the gap between tracks. A command from a view is resolved in the domain (play/pause becomes play or pause against what is known, a seek is clamped, a live stream cannot seek), shown at once as an expectation, and issued as `media.request` with a new id. `MediaSink` sends each id once: a short-lived `perl … send N` or `seek µs`, or the volume through CoreAudio. The expectation ends when a report agrees or after 2 s, so a command the player ignores reverts by itself. The volume is the Mac's output volume, not the player's: MediaRemote has no per-app volume.
 
+**The Mac's status is raw readings, turned into rates in the package.** `SystemReader` is an actor that copies out counters and levels and decides nothing. `SystemStatus` keeps the last reading and works out load and traffic from the difference, with wrapping arithmetic because the counters wrap. Two readings more than 30 s apart give no rate, so sleep leaves a gap in the chart instead of an average over the night. History is 60 slots of 5 s per metric, each the mean of its readings, so a chart looks the same whether the page was open or not. `statusPace` sets how often the shell reads: every 5 s for the charts, every second with the details while the page shows. Whatever a Mac lacks reads as nil and is not shown.
+
 **Saving goes through yt-rust.** MediaRemote reports a title and an artist, not a YouTube video id, and the Google token lives in yt-rust's Keychain item. So Notched does not call YouTube: yt-rust listens on `~/Library/Application Support/yt-rust/control.sock` (mode 0600), answers `library` with the song it plays (by video id) and the playlists the account can edit, and performs `add` with its own session. `PlaylistSave` (in the package) is the picker's state machine: open asks for the library, a choice issues an add for the video id yt-rust named, and replies match by request id, so a late reply to an abandoned request changes nothing. `YtRustLink` sends each `saving.request` once, off the main thread, through `YtRustSocket`; the protocol (`YtRustWire`, one JSON line each way) and the blocking client live in the package so `swift test` drives them against a real socket. A reply that does not parse is a failure, never a success.
 
 Deliberately not done: multiple timers, persistence across relaunch, launch at login, settings.
@@ -94,6 +101,7 @@ Three candidates were designed in parallel (Claude Opus 5.5, GPT-6.2 Sol, Gemini
 - **Agents:** an inbox of files instead of a socket, HTTP or a URL scheme, because a file waits on disk while Notched is not running and is the status, not an event about it. Four agents through their own hooks (Claude Code, Codex, Cursor, Antigravity), each in its own file in the home folder, so the same hooks fire in a terminal, in the agent's app and in T3 Code, which runs the real CLIs. Reading T3 Code's database was rejected: it would cover only T3 Code. Codex and Antigravity read a hook's stdout as an answer, so the helper prints `{}` for them; Antigravity's `PreToolUse` is not used because its output is a permission decision. No sound. Clicking a row activates the agent's already running app by bundle id (Terminal, T3 Code, ChatGPT, Cursor, Antigravity); T3 Code has no thread deep link to open.
 - **Music:** the vendored [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3, tag v0.9.0) in `/usr/bin/perl`, because an unentitled process gets no now-playing info from MediaRemote on macOS 15.4 and later (probed on macOS 27: nil in-process, full info through perl), it covers browser tabs, and it needs no permission. AppleScript to Music and Spotify was rejected for v1: it misses browsers and needs an Automation prompt per app. Stop is in the right-click menu; the page has previous, play/pause and next.
 - **Look:** black and white with a single accent instead of a colour per phase and status, because five colours in a 32-point strip competed with each other. The Agents page is as tall as its list when it opens and then only grows, since a row cleared under the pointer would otherwise shrink the panel away from it and start the leave grace period. The tabs keep one order and place, where the chips before them reshuffled on each switch.
+- **Status:** always the last tab and never in the closed notch, which stays for things that are happening. Watts come from the controller's `PSTR` key, because the battery's own telemetry updates only every 40 s or so and `powermetrics` needs root. Left out: temperatures (the sensor keys differ by chip; macOS's own thermal state stands in) and disk throughput (mounted disk images count twice).
 - **Late constraints:** the ArcX layout (XcodeGen app + `NotchedKit` package, `Scripts/`, the Debug self-test) and testing in the Tart VM.
 
 ## Tradeoffs accepted

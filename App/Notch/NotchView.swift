@@ -124,6 +124,7 @@ struct NotchView: View {
                     Bars(playing: playing.isPlaying, height: 12)
                 }
             }
+        case .status: EmptyView() // never in the closed notch
         }
     }
 

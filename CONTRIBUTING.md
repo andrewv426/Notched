@@ -48,12 +48,14 @@ The title follows the commit format. Fill in the description from [the template]
 | Now-playing rules, the adapter's line format | `Packages/NotchedKit/Sources/NotchedCore/Media/` | `NotchedCoreTests` |
 | Running the adapter, CoreAudio volume, artwork | `App/Media/` | `Scripts/vm-selftest.sh` (live media check) |
 | yt-rust's control protocol and socket client | `Packages/NotchedKit/Sources/NotchedCore/Media/` (`YtRustWire`, `YtRustSocket`) | `NotchedCoreTests` |
+| Rates, history, units and warnings on the Status page | `Packages/NotchedKit/Sources/NotchedCore/System/` | `NotchedCoreTests` |
+| Reading the kernel, IOKit and the disk | `App/System/` | `App/Debug/SelfTest.swift` |
 | The vendored adapter | `Vendor/MediaRemoteAdapter/`, only through `Scripts/vendor-mediaremote-adapter.sh` | `Scripts/vm-selftest.sh` |
 | Each agent's hook payload and events | `Packages/NotchedKit/Sources/NotchedCore/Agents/HookMapping.swift` | `NotchedCoreTests` |
 | The hook helper and the hooks installer | `Agent/main.swift`, `Scripts/agent-hooks.sh` | `App/Debug/SelfTest.swift`, `Scripts/agent-hooks-test.sh` |
 | The panel, mouse monitors, key presses, screen and wake observers | `App/Notch/NotchController.swift`, `NotchPanel.swift` | `App/Debug/SelfTest.swift` |
 | A colour, an animation, an icon, the notch meter | `App/Notch/Style.swift`, `Glyph.swift`, `Notches.swift` | `App/Debug/SelfTest.swift` snapshots |
-| A page of the open notch | `App/Notch/TimerPage.swift`, `MusicViews.swift`, `AgentPage.swift` | `App/Debug/SelfTest.swift` snapshots |
+| A page of the open notch | `App/Notch/TimerPage.swift`, `MusicViews.swift`, `AgentPage.swift`, `StatusPage.swift` | `App/Debug/SelfTest.swift` snapshots |
 | The closed notch | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
 
 Rules belong in the package, where they run headless in milliseconds. `App/` turns input into `NotchEvent`s and matches AppKit to `NotchState`'s projections; it makes no decisions. If you are about to write an `if` about timer or opening behaviour in `App/`, it belongs in `NotchState.reduce`.

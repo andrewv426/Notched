@@ -12,12 +12,15 @@ A timer that lives in your MacBook's notch.
 - **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
 - **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button beside the player's name. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
+- **Your Mac.** The Status page shows CPU, memory, power, storage and network. Pick one for its last five minutes and its details, such as load per kind of core, swap, battery health, or the watts the whole Mac draws. A figure turns orange only when it needs you: the Mac runs hot, memory is critically short, the battery is at 10% or less, or the disk has under 5% free.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
 
 Right-click the open notch to stop playback or quit.
 
 Notched reads what is playing through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter), vendored in `Vendor/MediaRemoteAdapter`. macOS 15.4 and later answer the private MediaRemote framework only for Apple's own programs, so the adapter runs inside `/usr/bin/perl`. Nothing asks for a permission. If a macOS update closes that path, music disappears from the notch and the timer works as before.
+
+The Status page also needs no permission. It reads the kernel's own counters: every second while the page shows, every five seconds otherwise. The watts come from the system management controller, which Apple does not document; a Mac without that sensor shows its battery there, and one without a battery either has no Power figure.
 
 ## Show coding agents
 
@@ -79,12 +82,13 @@ App/                        the macOS app
   Notch/                    controller, panel, pages, and the shared look (Style, Glyph, Notches)
   Agents/                   the agent inbox watcher and the focuser
   Media/                    the now-playing source, the Mac's volume, artwork, the command sink
+  System/                   reads the Mac's load, memory, power, storage and traffic
   AppIcon.icon              the app icon; open it in Icon Composer
 Agent/                      notched-agent, the hook helper (embedded in Notched.app/Contents/Helpers)
 Shared/                     process-table lookups used by the app and the helper
   Debug/                    the in-app self-test (Debug builds only)
 Packages/NotchedKit/
-  Sources/NotchedCore/      every rule: countdown, phases, opening, typing, agents, music, layout geometry
+  Sources/NotchedCore/      every rule: countdown, phases, opening, typing, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
 Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
@@ -99,4 +103,4 @@ docs/architecture.md        how the pieces fit, and why
 | `./Scripts/verify.sh --ui` | The above, plus the in-app self-test in the background |
 | `Scripts/vm-selftest.sh` | `verify.sh` inside the Tart VM, then the self-test in the foreground there, so the keyboard-focus checks run too, then the live media check: the real adapter against a fixture player, which must receive every playback command, and the VM's volume |
 
-The self-test drives the real panel with synthetic pointer events, key presses and now-playing events, waits on the real deadline alarm, and renders the panel to PNG files in `.build/selftest/`. In the background it uses an off-screen synthetic notch, never takes the keyboard, and never reads or controls a real player or the volume. The live media check refuses to run anywhere but a virtual Mac.
+The self-test drives the real panel with synthetic pointer events, key presses and now-playing events, waits on the real deadline alarm, and renders the panel to PNG files in `.build/selftest/`. In the background it uses an off-screen synthetic notch, never takes the keyboard, never reads or controls a real player or the volume, and shows made-up figures on the Status page. One check reads this Mac's own figures and tests that they are plausible. The live media check refuses to run anywhere but a virtual Mac.

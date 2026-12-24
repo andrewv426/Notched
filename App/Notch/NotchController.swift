@@ -14,6 +14,9 @@ struct ShellOptions {
     /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
     /// run sends synthetic `.nowPlaying` events instead and never touches a player.
     var followsRealMedia = true
+    /// Whether to read the Mac's own load, memory, power, storage and traffic. A test run sends
+    /// synthetic `.system` events instead, so its figures are known.
+    var followsRealSystem = true
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
@@ -32,6 +35,7 @@ struct ShellOptions {
 ///   AgentInbox (files, agent exits, wake)  → .agents
 ///   AdapterSource (the adapter's stream)   → .nowPlaying
 ///   SystemVolume (CoreAudio listeners)     → .outputVolume
+///   SystemSampler (kernel, IOKit, disk)    → .system
 ///   views                                  → everything else
 ///
 /// Outputs ← `reconcile` (each one does nothing when AppKit already matches):
@@ -39,6 +43,7 @@ struct ShellOptions {
 ///   capturesPointer  → panel.ignoresMouseEvents
 ///   wantsKeyFocus    → panel key status
 ///   nextDeadline     → alarm
+///   statusPace       → SystemSampler
 ///   agents.focusRequest → Focuser
 ///   media.request    → MediaSink
 ///   saving.request   → YtRustLink (yt-rust's control socket)
@@ -58,6 +63,7 @@ final class NotchController {
     @ObservationIgnored private(set) var media: MediaSink?
     @ObservationIgnored private(set) var link: YtRustLink?
     @ObservationIgnored private var mediaSource: AdapterSource?
+    @ObservationIgnored private var sampler: SystemSampler?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
 
@@ -94,6 +100,7 @@ final class NotchController {
             self?.send(.playlistReply(id, reply))
         }
         mediaSource = source
+        if options.followsRealSystem { sampler = SystemSampler { [weak self] in self?.send(.system($0)) } }
         reconcile(from: nil)
         let inbox = AgentInbox(directory: options.agentInbox) { [weak self] in self?.send(.agents($0)) }
         self.inbox = inbox
@@ -109,9 +116,12 @@ final class NotchController {
 
     /// The single entry point for change. Reads the clock once per event, and assigns only on a
     /// change, so 120 Hz mouse moves that do not cross the shape's edge never touch SwiftUI.
-    func send(_ event: NotchEvent) {
+    func send(_ event: NotchEvent) { send(event, at: .now) }
+
+    /// Only a test passes its own `now`, to play minutes of readings in a moment.
+    func send(_ event: NotchEvent, at now: Instant) {
         var next = state
-        next.reduce(event, at: .now)
+        next.reduce(event, at: now)
         guard next != state else { return }
         let old = state
         state = next
@@ -135,6 +145,7 @@ final class NotchController {
             panel.orderFrontRegardless()
         }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
+        sampler?.reflect(state.statusPace)
         focuser.reflect(state.agents.focusRequest)
         media?.reflect(state.media.request)
         link?.reflect(state.saving.request)
