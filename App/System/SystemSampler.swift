@@ -7,10 +7,18 @@ final class SystemSampler {
     private let reader = SystemReader()
     private let deliver: @MainActor (SystemReading) -> Void
     private var pace: StatusPace?
-    private var reading: Task<Void, Never>?
+    private nonisolated(unsafe) var reading: Task<Void, Never>?
 
     init(deliver: @escaping @MainActor (SystemReading) -> Void) {
         self.deliver = deliver
+    }
+
+    deinit { reading?.cancel() }
+
+    func stop() {
+        reading?.cancel()
+        reading = nil
+        pace = nil
     }
 
     func reflect(_ pace: StatusPace) {

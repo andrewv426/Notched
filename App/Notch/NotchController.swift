@@ -109,9 +109,10 @@ final class NotchController {
         volume?.start()
     }
 
-    /// Ends the adapter process, which would otherwise outlive the app until its next write.
+    /// Ends the adapter process and background sampler on shutdown.
     func stop() {
         mediaSource?.stop()
+        sampler?.stop()
     }
 
     /// The single entry point for change. Reads the clock once per event, and assigns only on a
