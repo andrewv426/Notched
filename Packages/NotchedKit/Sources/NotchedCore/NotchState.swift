@@ -48,6 +48,10 @@ public enum NotchEvent: Equatable, Sendable {
     case system(SystemReading)
     /// A figure on the Status page was clicked: show its chart and details.
     case showMetric(StatusMetric)
+    /// Into the list of apps using the picked metric, or back out of it.
+    case showUsage(Bool)
+    /// Who is using it, as just read.
+    case usage(UsageReading)
 
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
@@ -101,7 +105,7 @@ public enum WingContent: Equatable, Sendable {
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
-/// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
+/// `ringing`, `statusPace`, `usageRequest`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
 /// effect values and no callbacks out of the domain, so replaying an event or reconciling twice
 /// converges.
 public struct NotchState: Equatable, Sendable {
@@ -223,6 +227,10 @@ public struct NotchState: Equatable, Sendable {
             system.report(reading, at: now)
         case .showMetric(let metric):
             system.show(metric)
+        case .showUsage(let shows):
+            if surface.isOpen, page == .status { system.showUsage(shows) }
+        case .usage(let reading):
+            system.report(reading, at: now)
         case .screensChanged(let g):
             geometry = g
         case .tick:
@@ -243,6 +251,7 @@ public struct NotchState: Equatable, Sendable {
             if page == .timer { countdown.acknowledge() }
         }
         if page == .music, media.nowPlaying == nil { page = .timer }
+        if !surface.isOpen || page != .status { system.showUsage(false) }
         saving.settle(showingMusic: surface.isOpen && page == .music, playing: media.nowPlaying)
         if surface.isOpen, page == .agents {
             agentsBody = max(AgentListMetrics.body(for: agents.groups), wasListingAgents ? agentsBody : 0)
@@ -320,6 +329,9 @@ public struct NotchState: Equatable, Sendable {
 
     /// How often to read the Mac's counters.
     public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }
+
+    /// The metric whose apps to keep reading. Nil, which is nearly always, reads none.
+    public var usageRequest: StatusMetric? { system.usage?.metric }
 
     /// The panel is key exactly while the user is typing a custom length.
     public var wantsKeyFocus: Bool { surface.mode == .editing }

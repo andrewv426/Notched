@@ -66,6 +66,8 @@ public struct SystemStatus: Equatable, Sendable {
     public private(set) var download: Double?
     public private(set) var upload: Double?
     public private(set) var details = SystemDetails()
+    /// Who is using the picked metric, while that view shows.
+    public private(set) var usage: AppUsageBoard?
 
     private struct Sample: Equatable {
         let reading: SystemReading
@@ -86,6 +88,19 @@ public struct SystemStatus: Equatable, Sendable {
 
     mutating func show(_ metric: StatusMetric) {
         if metrics.contains(metric) { self.metric = metric }
+        if usage?.metric != self.metric { usage = nil }
+    }
+
+    mutating func showUsage(_ shows: Bool) {
+        if !shows {
+            usage = nil
+        } else if usage == nil {
+            usage = AppUsageBoard(metric: metric)
+        }
+    }
+
+    mutating func report(_ reading: UsageReading, at now: Instant) {
+        usage?.report(reading, at: now)
     }
 
     mutating func report(_ reading: SystemReading, at now: Instant) {
@@ -107,7 +122,10 @@ public struct SystemStatus: Equatable, Sendable {
             details = new
             details.disk = disk
         }
-        if !metrics.contains(metric) { metric = .cpu }
+        if !metrics.contains(metric) {
+            metric = .cpu
+            usage = nil
+        }
         let slot = Int(started.duration(to: now).seconds / SystemHistory.slot.seconds)
         let values: [StatusMetric: Double?] = [.cpu: cpu, .memory: memory?.usedShare, .power: watts, .network: traffic]
         for (metric, value) in values {

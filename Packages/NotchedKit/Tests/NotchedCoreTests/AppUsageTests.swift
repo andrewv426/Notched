@@ -1,0 +1,147 @@
+import CoreGraphics
+import Testing
+@testable import NotchedCore
+
+private let t0 = ContinuousClock.now
+private let geometry = NotchGeometry(
+    screenFrame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+    hardwareNotch: CGRect(x: 662, y: 950, width: 188, height: 32)
+)
+
+private func secs(_ s: Double) -> Instant { t0.advanced(by: .seconds(s)) }
+
+/// An open notch on the by-app view of `metric`.
+private func browsing(_ metric: StatusMetric) -> NotchState {
+    var s = NotchState(geometry: geometry, now: t0)
+    s.reduce(.pointerDown(CGPoint(x: 756, y: 970)), at: t0)
+    s.reduce(.showPage(.status), at: t0)
+    s.reduce(.system(SystemReading(cores: [], watts: 5)), at: t0)
+    s.reduce(.showMetric(metric), at: t0)
+    s.reduce(.showUsage(true), at: t0)
+    return s
+}
+
+private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: Int = 1) -> NotchEvent {
+    .usage(UsageReading(metric: metric, content: .processes(list), cores: cores))
+}
+
+@Suite struct AppUsageRanking {
+    @Test func helpersCountAsTheirAppAndTheLargestLeads() {
+        var s = browsing(.cpu)
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "Browser", cpu: 10), ProcessUsage(pid: 2, app: "Browser", cpu: 4),
+                                  ProcessUsage(pid: 3, app: "Editor", cpu: 100), ProcessUsage(pid: 4, app: "Idle", cpu: 7)], cores: 4), at: secs(1))
+        #expect(s.system.usage?.rows == nil)
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "Browser", cpu: 11), ProcessUsage(pid: 2, app: "Browser", cpu: 5),
+                                  ProcessUsage(pid: 3, app: "Editor", cpu: 101), ProcessUsage(pid: 4, app: "Idle", cpu: 7),
+                                  // started since the last look, so all its time is new
+                                  ProcessUsage(pid: 5, app: "Compiler", cpu: 4)], cores: 4), at: secs(3))
+        #expect(s.system.usage?.rows?.map(\.name) == ["Compiler", "Browser", "Editor"])
+        #expect(s.system.usage?.rows?.map(\.value) == [0.5, 0.25, 0.125])
+        #expect(s.system.usage?.rows?.map(\.processes) == [1, 2, 1])
+    }
+
+    @Test func aReusedPidAddsNothing() {
+        var s = browsing(.power)
+        s.reduce(processes(.power, [ProcessUsage(pid: 1, app: "A", energy: 50), ProcessUsage(pid: 2, app: "B", energy: 1)]), at: secs(1))
+        s.reduce(processes(.power, [ProcessUsage(pid: 1, app: "A", energy: 2), ProcessUsage(pid: 2, app: "B", energy: 5)]), at: secs(3))
+        #expect(s.system.usage?.rows?.map(\.name) == ["B"])
+        #expect(s.system.usage?.rows?.first?.value == 2)
+    }
+
+    @Test func networkCountsOnlyProcessesSeenTwice() {
+        var s = browsing(.network)
+        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", received: 1_000, sent: 1_000)]), at: secs(1))
+        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", received: 7_000, sent: 3_000),
+                                      // its count may go back further than the last look
+                                      ProcessUsage(pid: 2, app: "B", received: 9_000_000, sent: 0)]), at: secs(3))
+        #expect(s.system.usage?.rows?.map(\.name) == ["A"])
+        #expect(s.system.usage?.rows?.first?.value == 4_000 && s.system.usage?.rows?.first?.upload == 1_000)
+    }
+
+    @Test func memoryNeedsOnlyOneReading() {
+        var s = browsing(.memory)
+        s.reduce(processes(.memory, [ProcessUsage(pid: 1, app: "A", memory: 100), ProcessUsage(pid: 2, app: "B", memory: 40),
+                                     ProcessUsage(pid: 3, app: "B", memory: 80)]), at: secs(1))
+        #expect(s.system.usage?.rows?.map(\.name) == ["B", "A"])
+        #expect(s.system.usage?.rows?.map(\.value) == [120, 100])
+    }
+
+    @Test func storageListsSizedAppsAndCountsTheRest() {
+        var s = browsing(.storage)
+        s.reduce(.usage(UsageReading(metric: .storage, content: .apps([
+            InstalledApp(name: "Small", bytes: 1), InstalledApp(name: "Unknown", bytes: nil), InstalledApp(name: "Big", bytes: 9),
+        ]))), at: secs(1))
+        #expect(s.system.usage?.rows?.map(\.name) == ["Big", "Small"])
+        #expect(s.system.usage?.unsized == 1)
+    }
+
+    @Test func sleepStartsTheRatesOver() {
+        var s = browsing(.cpu)
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 1)]), at: secs(1))
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 3_000)]), at: secs(3_600))
+        #expect(s.system.usage?.rows == nil)
+    }
+
+    @Test func aLateReadingOfAnotherMetricIsDropped() {
+        var s = browsing(.memory)
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 1)]), at: secs(1))
+        #expect(s.system.usage?.rows == nil)
+    }
+}
+
+/// Processes are read only while this says so.
+@Suite struct AppUsageRequests {
+    @Test func onlyTheOpenViewAsks() {
+        var s = NotchState(geometry: geometry, now: t0)
+        s.reduce(.showUsage(true), at: t0)
+        #expect(s.usageRequest == nil)
+        s = browsing(.memory)
+        #expect(s.usageRequest == .memory)
+        s.reduce(.showUsage(false), at: t0)
+        #expect(s.usageRequest == nil)
+    }
+
+    @Test func leavingThePageOrTheNotchStops() {
+        var s = browsing(.cpu)
+        s.reduce(.showPage(.timer), at: t0)
+        #expect(s.usageRequest == nil)
+        s = browsing(.cpu)
+        s.reduce(.pointerDown(CGPoint(x: 100, y: 100)), at: t0)
+        #expect(s.usageRequest == nil)
+    }
+}
+
+@Suite struct ProcessTools {
+    @Test func psTimesMayPassAnHourAndADay() {
+        let rows = ProcessText.ps("""
+            409 180:41.90 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
+             77 1-02:03:04.50 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)
+          nonsense
+        """)
+        #expect(rows.map(\.pid) == [409, 77])
+        #expect(rows.map(\.cpu) == [10_841.9, 93_784.5])
+        #expect(rows.last?.command == "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")
+    }
+
+    @Test func topSizesCarryUnitsAndChangeMarks() {
+        let rows = ProcessText.top("Processes: 2 total\n\nPID    MEM  \n409    1285M+\n0      81M\n12     8001K-\n13     2G\n")
+        #expect(rows.map(\.pid) == [409, 0, 12, 13])
+        #expect(rows.map(\.footprint) == [1_347_420_160, 84_934_656, 8_193_024, 2_147_483_648])
+    }
+
+    @Test func nettopNamesMayHoldDotsAndSpaces() {
+        let rows = ProcessText.nettop(",bytes_in,bytes_out,\nGrok Bot.999,33457,42128,\ncom.apple.WebKi.12,1,2,\n")
+        #expect(rows.map(\.pid) == [999, 12])
+        #expect(rows.map(\.received) == [33_457, 1])
+        #expect(rows.map(\.sent) == [42_128, 2])
+    }
+
+    @Test func aHelperBelongsToTheOutermostApp() {
+        #expect(ProcessText.app(of: "/Applications/A B.app/Contents/Frameworks/A Helper.app/Contents/MacOS/A Helper") == "A B")
+        #expect(ProcessText.app(of: "/usr/libexec/syslogd") == "syslogd")
+        let terminal = "/Applications/Term.app/Contents/MacOS/Term"
+        #expect(ProcessText.app(of: "/usr/bin/swift", responsible: terminal) == "Term")
+        #expect(ProcessText.app(of: "/Applications/Opened.app/Contents/MacOS/Opened", responsible: terminal) == "Opened")
+        #expect(ProcessText.app(of: "/usr/libexec/worker", responsible: "/usr/sbin/daemon") == "daemon")
+    }
+}
