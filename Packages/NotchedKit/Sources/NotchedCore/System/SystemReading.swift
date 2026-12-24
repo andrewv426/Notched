@@ -55,8 +55,8 @@ public struct MemoryUse: Equatable, Sendable {
         self.pressure = pressure
     }
 
-    public var used: Double { app + wired + compressed }
-    public var usedShare: Double { used / total }
+    public var used: Double { max(app + wired + compressed, 0) }
+    public var usedShare: Double { total > 0 ? min(max(used / total, 0), 1) : 0 }
 }
 
 /// Bytes through one network interface since it came up. macOS gives apps only the low 32 bits, so
@@ -132,5 +132,5 @@ public struct DiskUse: Equatable, Sendable {
     }
 
     public var used: Double { max(total - available, 0) }
-    public var usedShare: Double { total > 0 ? used / total : 0 }
+    public var usedShare: Double { total > 0 ? min(max(used / total, 0), 1) : 0 }
 }

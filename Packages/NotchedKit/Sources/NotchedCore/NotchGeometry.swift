@@ -68,7 +68,8 @@ public struct NotchGeometry: Equatable, Sendable {
     /// notch opens or closes; SwiftUI animates the shape inside it, and `ignoresMouseEvents` keeps
     /// the rest of the canvas click-through.
     public var canvas: CGRect {
-        NotchLayout.allCases.map(activeRect(for:)).reduce(panel(body: AgentListMetrics.maxBody)) { $0.union($1) }
+        let tallest = panel(body: max(AgentListMetrics.maxBody, Metrics.statusBody))
+        return NotchLayout.allCases.map(activeRect(for:)).reduce(tallest) { $0.union($1) }
     }
 
     /// The open panel with `body` points below the notch, never shorter than the timer's.
@@ -126,7 +127,7 @@ public struct NotchGeometry: Equatable, Sendable {
         static let agentWidth: CGFloat = 106
         static let agentBadgeWidth: CGFloat = 54
         static let timerAgentWidth: CGFloat = 72
-        static let panelWing: CGFloat = 90
+        static let panelWing: CGFloat = 116
         static let panelMinWidth: CGFloat = 432
         static let panelBody: CGFloat = 114
         static let statusBody: CGFloat = 184

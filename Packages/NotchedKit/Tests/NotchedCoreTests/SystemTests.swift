@@ -194,5 +194,20 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
 
     @Test func durations() {
         #expect(Quantity.duration(minutes: 45) == "45m" && Quantity.duration(minutes: 139) == "2h 19m")
+        #expect(Quantity.duration(minutes: 60) == "1h" && Quantity.duration(minutes: 120) == "2h")
+        #expect(Quantity.duration(minutes: -5) == "0m")
+    }
+
+    @Test func boundsAndNonFiniteInputsDoNotTrap() {
+        #expect(MemoryUse(total: 0, app: 10, wired: 0, compressed: 0, swap: 0, pressure: .normal).usedShare == 0)
+        #expect(MemoryUse(total: 100, app: 200, wired: 0, compressed: 0, swap: 0, pressure: .normal).usedShare == 1)
+        #expect(MemoryUse(total: 100, app: -50, wired: 0, compressed: 0, swap: 0, pressure: .normal).usedShare == 0)
+        #expect(DiskUse(total: 0, available: 0).usedShare == 0)
+        #expect(DiskUse(total: 100, available: -10).usedShare == 1)
+        #expect(Quantity.percent(.nan).text == "0%")
+        #expect(Quantity.watts(.infinity).text == "0 W")
+        #expect(Quantity.memory(-50).text == "0 MB")
+        #expect(Quantity.storage(.nan).text == "0 MB")
+        #expect(Quantity.rate(-.infinity).text == "0 KB/s")
     }
 }

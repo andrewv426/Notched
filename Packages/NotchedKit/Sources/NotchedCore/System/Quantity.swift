@@ -5,13 +5,15 @@ public struct Quantity: Equatable, Sendable {
     public let unit: String
 
     private init(_ number: Double, _ unit: String) {
-        let tenths = (number * 10).rounded() / 10
-        value = tenths > 0 && tenths < 10 ? "\(tenths)" : "\(Int(number.rounded()))"
+        let safe = number.isFinite ? max(number, 0) : 0
+        let tenths = (safe * 10).rounded() / 10
+        value = tenths > 0 && tenths < 10 ? "\(tenths)" : "\(Int(min(safe, Double(Int.max / 2)).rounded()))"
         self.unit = unit
     }
 
     private init(whole number: Double, _ unit: String) {
-        value = "\(Int(number.rounded()))"
+        let safe = number.isFinite ? max(number, 0) : 0
+        value = "\(Int(min(safe, Double(Int.max / 2)).rounded()))"
         self.unit = unit
     }
 
@@ -34,12 +36,15 @@ public struct Quantity: Equatable, Sendable {
         return kilobytes < 1 ? Quantity(whole: 0, "KB/s") : scaled(kilobytes, by: 1000, ["KB/s", "MB/s", "GB/s"])
     }
 
-    /// "2h 19m", "45m".
+    /// "2h 19m", "2h", "45m".
     public static func duration(minutes: Int) -> String {
-        minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
+        let m = max(minutes, 0)
+        if m < 60 { return "\(m)m" }
+        return m.isMultiple(of: 60) ? "\(m / 60)h" : "\(m / 60)h \(m % 60)m"
     }
 
     private static func scaled(_ number: Double, by base: Double, _ units: [String]) -> Quantity {
+        guard number.isFinite, number > 0 else { return Quantity(0, units[0]) }
         var number = number, unit = 0
         // 999.6 MB rounds to 1000, which belongs to the next unit
         while number.rounded() >= base, unit < units.count - 1 {
