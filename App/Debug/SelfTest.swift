@@ -43,14 +43,23 @@ enum SelfTest {
             await pause(4)
             log.append(String(format: "PERF closed notch, %@: %.1f%% CPU", what, (used() - before) / Date().timeIntervalSince(start) * 100))
         }
-        func snapshot(_ name: String) -> Pixels? {
+        func render() -> Pixels? {
             guard let view = controller.panel?.contentView,
-                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
-                check(false, "\(name): the panel has no content view to render")
-                return nil
-            }
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
             view.cacheDisplay(in: view.bounds, to: rep)
-            guard let image = rep.cgImage, let pixels = Pixels(image) else {
+            return rep.cgImage.flatMap(Pixels.init)
+        }
+        /// How many different pictures the panel shows over most of a second.
+        func frames() async -> Int {
+            var seen = Set<Data>()
+            for _ in 0..<5 {
+                if let frame = try? render()?.png() { seen.insert(frame) }
+                await pause(0.17)
+            }
+            return seen.count
+        }
+        func snapshot(_ name: String) -> Pixels? {
+            guard let pixels = render() else {
                 check(false, "\(name): the snapshot has no bitmap")
                 return nil
             }
@@ -83,6 +92,8 @@ enum SelfTest {
         var state: NotchState { controller.state }
 
         log.append("note screen \(g.screenFrame), notch \(g.notch), hardware notch: \(g.hasHardwareNotch), background: \(TestHost.isBackground)")
+        // the two "keeps moving" checks only prove something about Reduce Motion where it is on
+        log.append("note Reduce Motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
 
         // MARK: Launch
 
@@ -262,6 +273,7 @@ enum SelfTest {
             check(pixels.share(of: ink, tolerance: 40) > 0.0001 && pixels.share(of: accent, tolerance: 40) == 0,
                   "the busy wings are neutral: nothing needs the user")
         }
+        check(await frames() > 1, "the working dial keeps turning")
         await measureCPU("an agent working")
 
         record("busy-1", .working, project: "flotion", detail: "Running the build")
@@ -433,6 +445,7 @@ enum SelfTest {
             check(pixels.share(of: artColour, tolerance: 30) > 0.0003, "the wings show the artwork")
         }
 
+        check(await frames() > 1, "the music bars keep dancing")
         await measureCPU("music playing")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .music, "clicking the music wings opens the music page")
