@@ -1,0 +1,113 @@
+import CoreServices
+import Darwin
+import Foundation
+import NotchedCore
+
+/// Reads who is using one metric. No permission, helper or root: the kernel for this user's
+/// processes, `ps`, `top` and `nettop` for everyone's, and Spotlight for the size of apps.
+actor AppUsageReader {
+    private typealias Responsible = @convention(c) (pid_t) -> pid_t
+
+    /// The app macOS itself holds answerable for a process, such as Safari for a WebKit helper in a
+    /// system framework. Not a public call, so it is looked up, and a macOS without it falls back to
+    /// the program's own path.
+    private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
+        .map { unsafeBitCast($0, to: Responsible.self) }
+
+    private let timebase: Double = {
+        var info = mach_timebase_info_data_t()
+        mach_timebase_info(&info)
+        return Double(info.numer) / Double(info.denom)
+    }()
+
+    func read(_ metric: StatusMetric) -> UsageReading {
+        let content: UsageReading.Content = switch metric {
+        case .cpu: .processes(processorTimes())
+        case .memory: .processes(footprints())
+        case .power: .processes(Self.pids().compactMap(energy))
+        case .network: .processes(traffic())
+        case .storage: .apps(Self.installed())
+        }
+        return UsageReading(metric: metric, content: content, cores: ProcessInfo.processInfo.activeProcessorCount)
+    }
+
+    private func processorTimes() -> [ProcessUsage] {
+        ProcessText.ps(Self.output("/bin/ps", "-Axwwo", "pid=,time=,comm=")).map {
+            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.command), cpu: $0.cpu)
+        }
+    }
+
+    /// Footprints, the figure Activity Monitor calls Memory. The kernel gives an app only its own
+    /// user's; `top` has everyone's, and costs most of a second of processor time a run.
+    private func footprints() -> [ProcessUsage] {
+        ProcessText.top(Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).map {
+            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.pid == 0 ? "kernel_task" : "pid \($0.pid)"), memory: $0.footprint)
+        }
+    }
+
+    /// Nil for another user's process. A virtual machine counts no energy.
+    private func energy(_ pid: Int32) -> ProcessUsage? {
+        guard let usage = Self.rusage(pid) else { return nil }
+        return ProcessUsage(pid: pid, app: Self.app(of: pid, else: "pid \(pid)"), energy: Double(usage.ri_energy_nj) / 1e9)
+    }
+
+    /// Traffic off this Mac only: `external` leaves out loopback.
+    private func traffic() -> [ProcessUsage] {
+        ProcessText.nettop(Self.output("/usr/bin/nettop", "-P", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).map {
+            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: "pid \($0.pid)"), received: $0.received, sent: $0.sent)
+        }
+    }
+
+    /// Apps in the Applications folders, one folder deep. Only the bundles: an app's data is behind
+    /// a permission this app does not ask for.
+    private static func installed() -> [InstalledApp] {
+        let files = FileManager.default
+        let folders = ["/Applications", "/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        return folders.flatMap { folder in
+            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }.map { name in
+                let item = MDItemCreate(nil, "\(folder)/\(name)" as CFString)
+                let size = item.flatMap { MDItemCopyAttribute($0, "kMDItemPhysicalSize" as CFString) as? Double }
+                return InstalledApp(name: String(name.dropLast(4)), bytes: size)
+            }
+        }
+    }
+
+    private static func app(of pid: Int32, else fallback: String) -> String {
+        let owner = responsible.map { $0(pid) }.flatMap { $0 > 0 && $0 != pid ? $0 : nil }
+        return ProcessText.app(of: path(pid) ?? fallback, responsible: owner.flatMap(path))
+    }
+
+    private static func path(_ pid: Int32) -> String? {
+        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+        return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
+    }
+
+    private static func pids() -> [Int32] {
+        var pids = [Int32](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 64)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<Int32>.stride))
+        return pids.prefix(max(Int(count), 0)).filter { $0 > 0 }
+    }
+
+    private static func rusage(_ pid: Int32) -> rusage_info_v6? {
+        var info = rusage_info_v6()
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V6, $0) }
+        }
+        return result == 0 ? info : nil
+    }
+
+    private static func output(_ tool: String, _ arguments: String...) -> String {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(filePath: tool)
+        process.arguments = arguments
+        // ps and top write figures with the locale's decimal mark
+        process.environment = ["LC_ALL": "C"]
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return "" }
+        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+        process.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+}

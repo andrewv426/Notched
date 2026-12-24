@@ -14,8 +14,8 @@ struct ShellOptions {
     /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
     /// run sends synthetic `.nowPlaying` events instead and never touches a player.
     var followsRealMedia = true
-    /// Whether to read the Mac's own load, memory, power, storage and traffic. A test run sends
-    /// synthetic `.system` events instead, so its figures are known.
+    /// Whether to read the Mac's own load, memory, power, storage and traffic, and which apps use
+    /// them. A test run sends synthetic `.system` and `.usage` events instead, so its figures are known.
     var followsRealSystem = true
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
@@ -36,6 +36,7 @@ struct ShellOptions {
 ///   AdapterSource (the adapter's stream)   → .nowPlaying
 ///   SystemVolume (CoreAudio listeners)     → .outputVolume
 ///   SystemSampler (kernel, IOKit, disk)    → .system
+///   AppUsageSampler (ps, nettop, kernel)   → .usage
 ///   views                                  → everything else
 ///
 /// Outputs ← `reconcile` (each one does nothing when AppKit already matches):
@@ -44,6 +45,7 @@ struct ShellOptions {
 ///   wantsKeyFocus    → panel key status
 ///   nextDeadline     → alarm
 ///   statusPace       → SystemSampler
+///   usageRequest     → AppUsageSampler
 ///   agents.focusRequest → Focuser
 ///   media.request    → MediaSink
 ///   saving.request   → YtRustLink (yt-rust's control socket)
@@ -64,6 +66,7 @@ final class NotchController {
     @ObservationIgnored private(set) var link: YtRustLink?
     @ObservationIgnored private var mediaSource: AdapterSource?
     @ObservationIgnored private var sampler: SystemSampler?
+    @ObservationIgnored private var usageSampler: AppUsageSampler?
     @ObservationIgnored private var monitors: [Any] = []
     @ObservationIgnored private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
 
@@ -100,7 +103,10 @@ final class NotchController {
             self?.send(.playlistReply(id, reply))
         }
         mediaSource = source
-        if options.followsRealSystem { sampler = SystemSampler { [weak self] in self?.send(.system($0)) } }
+        if options.followsRealSystem {
+            sampler = SystemSampler { [weak self] in self?.send(.system($0)) }
+            usageSampler = AppUsageSampler { [weak self] in self?.send(.usage($0)) }
+        }
         reconcile(from: nil)
         let inbox = AgentInbox(directory: options.agentInbox) { [weak self] in self?.send(.agents($0)) }
         self.inbox = inbox
@@ -146,6 +152,7 @@ final class NotchController {
         }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
         sampler?.reflect(state.statusPace)
+        usageSampler?.reflect(state.usageRequest)
         focuser.reflect(state.agents.focusRequest)
         media?.reflect(state.media.request)
         link?.reflect(state.saving.request)

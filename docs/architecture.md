@@ -54,6 +54,9 @@ flowchart LR
   S -- "media.request" --> MS[MediaSink]
   MS -- "perl … send / seek" --> MR2[the player]
   MS -- "set volume" --> CA
+  UR["AppUsageReader: ps, top, nettop, kernel, Spotlight"] --> US[AppUsageSampler]
+  US -- ".usage(reading)" --> C
+  S -- "usageRequest" --> US
   SR["SystemReader: kernel, IOKit, disk"] --> SS[SystemSampler]
   SS -- ".system(reading)" --> C
   S -- "statusPace" --> SS
@@ -85,6 +88,8 @@ flowchart LR
 **The Mac's status is raw readings, turned into rates in the package.** `SystemReader` is an actor that copies out counters and levels and decides nothing. `SystemStatus` keeps the last reading and works out load and traffic from the difference, with wrapping arithmetic because the counters wrap. Two readings more than 30 s apart give no rate, so sleep leaves a gap in the chart instead of an average over the night. History is 60 slots of 5 s per metric, each the mean of its readings, so a chart looks the same whether the page was open or not. `statusPace` sets how often the shell reads: every 5 s for the charts, every second with the details while the page shows. Whatever a Mac lacks reads as nil and is not shown.
 
 **Saving goes through yt-rust.** MediaRemote reports a title and an artist, not a YouTube video id, and the Google token lives in yt-rust's Keychain item. So Notched does not call YouTube: yt-rust listens on `~/Library/Application Support/yt-rust/control.sock` (mode 0600), answers `library` with the song it plays (by video id) and the playlists the account can edit, and performs `add` with its own session. `PlaylistSave` (in the package) is the picker's state machine: open asks for the library, a choice issues an add for the video id yt-rust named, and replies match by request id, so a late reply to an abandoned request changes nothing. `YtRustLink` sends each `saving.request` once, off the main thread, through `YtRustSocket`; the protocol (`YtRustWire`, one JSON line each way) and the blocking client live in the package so `swift test` drives them against a real socket. A reply that does not parse is a failure, never a success.
+
+**By app, only while asked.** A second click on a figure, or By app, shows who is using it. `usageRequest` is the metric while that view shows and nil otherwise, so leaving the view, the page or the notch stops the reading. `AppUsageReader` gets each category where macOS gives it to an ordinary app: processor time from `ps`, footprints from `top`, processor energy from `proc_pid_rusage`, traffic from `nettop`, and app sizes from Spotlight. The first three tools are setuid or entitled, so they see root's processes; energy covers only the user's own. A process counts toward the outermost app bundle its program is in, or else the app macOS holds responsible for it. `AppUsageBoard` (in the package) turns two readings into ranked rows. Readings come every 2 s, every 10 s for memory because `top` costs about 0.7 s of CPU, and once for storage. Not available without a new permission or root, and so said on the page: power drawn by the screen, GPU or radios, and app data on disk.
 
 Deliberately not done: multiple timers, persistence across relaunch, launch at login, settings.
 
