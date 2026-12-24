@@ -7,14 +7,12 @@ public enum NotchEvent: Equatable, Sendable {
     /// while a mouse button is held, so dragging a window past the notch does not open it.
     case pointerMoved(CGPoint, dragging: Bool)
     case pointerDown(CGPoint)
-    /// The panel resigned key (Cmd-Tab, a click in another app's window).
-    case keyFocusLost
 
-    /// A choice in the open notch: a focus length, the break, or Custom (which starts typing).
-    /// Ignored while a timer runs or is paused.
+    /// Focus or Break, chosen in the open notch. Ignored while a timer runs or is paused.
     case select(Phase)
-    case key(EntryKey)
-    /// Timer controls. `.start` runs the selected phase, or the typed custom length.
+    /// The selected phase's length, dialled or picked from a preset. Ignored like `.select`.
+    case setLength(minutes: Int)
+    /// Timer controls. `.start` runs the selected phase.
     case timer(TimerAction)
     /// Starts a given length as a phase, ignored while a timer runs or is paused. The views start
     /// through `.timer(.start)`; this lets a script run a timer of a few seconds.
@@ -55,15 +53,6 @@ public enum NotchEvent: Equatable, Sendable {
     case tick
 }
 
-public enum EntryKey: Equatable, Sendable {
-    case digit(Digit)
-    case backspace
-    /// Return: start the typed length and stop editing.
-    case submit
-    /// Esc: stop editing and close.
-    case cancel
-}
-
 public enum TimerAction: Equatable, Sendable {
     case start, pause, resume, reset
 }
@@ -100,22 +89,23 @@ public enum WingContent: Equatable, Sendable {
 }
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
-/// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
+/// shell matches after each event (`layout`, `nextDeadline`, `capturesPointer`,
 /// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
 /// effect values and no callbacks out of the domain, so replaying an event or reconciling twice
 /// converges.
 public struct NotchState: Equatable, Sendable {
     public private(set) var countdown: Countdown
-    public private(set) var entry: DurationEntry
     public private(set) var surface: Surface
     public private(set) var geometry: NotchGeometry
     /// The phase the open notch offers to start. While a run is going it is that run's phase, and
     /// when a run finishes it moves on to the phase that follows.
     public private(set) var selection: Phase
-    /// The focus length the break follows, and that follows the break.
-    public private(set) var lastFocus: FocusLength
-    /// The last custom length started. Nil until one is typed.
-    public private(set) var custom: TimerDuration?
+    /// How long a focus lasts.
+    public private(set) var focusLength: TimerDuration
+    /// A break length the user chose. Nil: a fifth of the focus, so 10 after 50 and 5 after 25.
+    private var chosenBreak: TimerDuration?
+    /// What the dial can reach, in minutes.
+    public static let dialRange = 1...180
     public private(set) var agents: AgentBoard
     public private(set) var media: Media
     public private(set) var saving: PlaylistSave
@@ -129,12 +119,10 @@ public struct NotchState: Equatable, Sendable {
 
     public init(geometry: NotchGeometry, now: Instant) {
         countdown = .idle
-        entry = DurationEntry()
         surface = Surface(now: now)
         self.geometry = geometry
-        selection = .focus(.fifty)
-        lastFocus = .fifty
-        custom = nil
+        selection = .focus
+        focusLength = TimerDuration(seconds: 50 * 60)!
         agents = AgentBoard(launchedAt: now)
         media = Media()
         saving = PlaylistSave()
@@ -154,6 +142,8 @@ public struct NotchState: Equatable, Sendable {
         var clickedPage: PanelPage?
         switch event {
         case .pointerMoved(let p, let dragging):
+            // A drag that began on the open notch holds it open, however far the dial is pulled.
+            if dragging, surface.isOpen, surface.isPointerInside { break }
             // A drag over the closed notch is someone moving a window, not asking for the timer.
             surface.pointerMoved(inside: isOnShape(p) && !(dragging && !surface.isOpen), at: now)
         case .pointerDown(let p):
@@ -165,25 +155,21 @@ public struct NotchState: Equatable, Sendable {
             }
             surface.pointerMoved(inside: inside, at: now)
             surface.pointerDown(inside: inside)
-        case .keyFocusLost:
-            surface.endEditing()
         case .select(let phase):
             guard countdown.acceptsNewDuration else { break }
             countdown.apply(.reset, at: now)
             selection = phase
-            if phase == .custom {
-                entry = DurationEntry()
-                surface.beginEditing()
-            } else {
-                surface.endEditing()
-            }
-        case .key(let key):
-            guard surface.mode == .editing else { break }
-            switch key {
-            case .digit(let d): entry.push(d)
-            case .backspace: entry.popLast()
-            case .submit: start(at: now)
-            case .cancel: surface.close()
+        case .setLength(let minutes):
+            guard countdown.acceptsNewDuration else { break }
+            countdown.apply(.reset, at: now)
+            let clamped = min(max(minutes, Self.dialRange.lowerBound), Self.dialRange.upperBound)
+            let length = TimerDuration(seconds: clamped * 60)!
+            switch selection {
+            case .focus:
+                if length != focusLength { chosenBreak = nil }
+                focusLength = length
+            case .rest:
+                chosenBreak = length
             }
         case .timer(.start): start(at: now)
         case .timer(.pause): countdown.apply(.pause, at: now)
@@ -191,7 +177,6 @@ public struct NotchState: Equatable, Sendable {
         case .timer(.reset): countdown.apply(.reset, at: now)
         case .run(let d, let phase):
             guard countdown.acceptsNewDuration else { break }
-            surface.endEditing()
             selection = phase
             countdown.apply(.reset, at: now)
             countdown.apply(.start(d, phase), at: now)
@@ -230,14 +215,11 @@ public struct NotchState: Equatable, Sendable {
         }
         countdown.settle(at: now)
         if case .running = before, case .finished(let f) = countdown {
-            if case .focus(let length) = f.phase { lastFocus = length }
-            selection = f.phase.next(lastFocus: lastFocus)
+            selection = f.phase.next
         }
         surface.settle(at: now)
         agents.settle(at: now)
         media.settle(at: now)
-        // Custom with nothing typed is not a choice once typing ends.
-        if selection == .custom, custom == nil, surface.mode != .editing { selection = .focus(lastFocus) }
         if surface.isOpen, !wasOpen {
             page = clickedPage ?? wings.first?.page ?? .timer
             if page == .timer { countdown.acknowledge() }
@@ -321,9 +303,6 @@ public struct NotchState: Equatable, Sendable {
     /// How often to read the Mac's counters.
     public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }
 
-    /// The panel is key exactly while the user is typing a custom length.
-    public var wantsKeyFocus: Bool { surface.mode == .editing }
-
     /// `panel.ignoresMouseEvents = !capturesPointer`. The same rect as the click target, so the
     /// window takes clicks exactly where the black shape is and nowhere else on the menu bar.
     public var capturesPointer: Bool { surface.isPointerInside }
@@ -335,35 +314,25 @@ public struct NotchState: Equatable, Sendable {
         return nil
     }
 
-    /// The length a phase runs for. Nil only for Custom before anything was typed.
-    public func duration(of phase: Phase) -> TimerDuration? {
+    /// The length a phase runs for.
+    public func duration(of phase: Phase) -> TimerDuration {
         switch phase {
-        case .focus(let length): length.duration
-        case .rest: lastFocus.rest
-        case .custom: custom
+        case .focus: focusLength
+        case .rest: chosenBreak ?? TimerDuration(seconds: max(1, (focusLength.seconds + 150) / 300) * 60)!
         }
     }
 
-    /// What follows the current run. Nil when nothing runs, and after a custom run, which has no pair.
+    /// What follows the current run. Nil when nothing runs.
     public var upNext: (phase: Phase, duration: TimerDuration)? {
-        guard countdown.isActive, let phase = countdown.phase, phase != .custom else { return nil }
-        if case .focus(let length) = phase { return (.rest, length.rest) }
-        return (.focus(lastFocus), lastFocus.duration)
+        guard countdown.isActive, let phase = countdown.phase else { return nil }
+        return (phase.next, duration(of: phase.next))
     }
 
-    /// What Start runs now: the length being typed, or the selected phase's.
-    public var startable: TimerDuration? {
-        surface.mode == .editing ? entry.duration : duration(of: selection)
-    }
+    /// What Start runs now.
+    public var startable: TimerDuration { duration(of: selection) }
 
-    /// Starts `startable`, committing a typed length as the custom one.
     mutating func start(at now: Instant) {
-        if surface.mode == .editing {
-            guard let typed = entry.duration else { return }
-            custom = typed
-            surface.endEditing()
-        }
-        guard let d = duration(of: selection), countdown.acceptsNewDuration else { return }
-        countdown.apply(.start(d, selection), at: now)
+        guard countdown.acceptsNewDuration else { return }
+        countdown.apply(.start(startable, selection), at: now)
     }
 }

@@ -21,12 +21,11 @@ private func openState() -> NotchState {
     return s
 }
 
-/// Opens the notch, types `minutes` as a custom length and presses Return.
-private func runCustom(_ s: inout NotchState, minutes: Int, at now: Instant) {
+/// Opens the notch, sets a focus of `minutes` and starts it.
+private func runFocus(_ s: inout NotchState, minutes: Int, at now: Instant) {
     s.reduce(.pointerDown(onNotch), at: now)
-    s.reduce(.select(.custom), at: now)
-    for c in String(minutes) { s.reduce(.key(.digit(Digit(c)!)), at: now) }
-    s.reduce(.key(.submit), at: now)
+    s.reduce(.setLength(minutes: minutes), at: now)
+    s.reduce(.timer(.start), at: now)
 }
 
 private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
@@ -34,7 +33,7 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 @Suite struct Countdowns {
     @Test func startRunsTheSelectedPhaseAndFinishesAtItsDeadline() {
         var s = openState()
-        #expect(s.selection == .focus(.fifty))
+        #expect(s.selection == .focus)
         s.reduce(.timer(.start), at: t0)
         #expect(s.nextDeadline == t0.advanced(by: minutes(50)))
         #expect(s.countdown.readout(at: at(500)).text == "50:00")
@@ -46,14 +45,14 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 
     @Test func pauseAfterTheDeadlineDoesNotBringTheTimerBack() {
         var s = NotchState(geometry: geometry, now: t0)
-        runCustom(&s, minutes: 1, at: t0)
+        runFocus(&s, minutes: 1, at: t0)
         s.reduce(.timer(.pause), at: at(61_000))   // the alarm has not fired yet
         guard case .finished = s.countdown else { Issue.record("expected finished, got \(s.countdown)"); return }
     }
 
     @Test func pauseKeepsTheExactRemainderAndResumeMovesTheDeadline() {
         var s = NotchState(geometry: geometry, now: t0)
-        runCustom(&s, minutes: 1, at: t0)
+        runFocus(&s, minutes: 1, at: t0)
         s.reduce(.timer(.pause), at: at(10_250))
         #expect(s.countdown.remaining(at: at(99_000)) == .milliseconds(49_750))
         #expect(s.nextDeadline == nil)
@@ -63,7 +62,7 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 
     @Test func replayingAnEventConverges() {
         var once = NotchState(geometry: geometry, now: t0)
-        runCustom(&once, minutes: 5, at: t0)
+        runFocus(&once, minutes: 5, at: t0)
         once.reduce(.timer(.pause), at: at(10_000))
         var twice = once
         twice.reduce(.timer(.pause), at: at(20_000))
@@ -73,7 +72,7 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 
     @Test func openingTheNotchStopsThePulseForGood() {
         var s = NotchState(geometry: geometry, now: t0)
-        runCustom(&s, minutes: 1, at: t0)
+        runFocus(&s, minutes: 1, at: t0)
         s.reduce(.pointerDown(farAway), at: at(10))
         s.reduce(.tick, at: at(60_000))
         #expect(s.ringing != nil)
@@ -86,7 +85,7 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 
     @Test func aTimerThatFinishesWhileTheNotchIsOpenStillPulsesAfterItCloses() {
         var s = NotchState(geometry: geometry, now: t0)
-        runCustom(&s, minutes: 1, at: t0)
+        runFocus(&s, minutes: 1, at: t0)
         s.reduce(.tick, at: at(60_000))
         #expect(s.layout == .expanded)
         #expect(s.ringing != nil)
@@ -99,7 +98,7 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
         #expect(Readout(wholeSeconds: 1500).text == "25:00")
         #expect(Readout(wholeSeconds: 3723).text == "1:02:03")
         var s = NotchState(geometry: geometry, now: t0)
-        runCustom(&s, minutes: 1, at: t0)
+        runFocus(&s, minutes: 1, at: t0)
         #expect(s.countdown.readout(at: at(59_900)).text == "0:01")
     }
 }
@@ -107,15 +106,16 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
 @Suite struct Pomodoro {
     @Test func aFocusIsFollowedByItsBreakAndTheBreakByTheSameFocus() {
         var s = openState()
-        s.reduce(.select(.focus(.twentyFive)), at: t0)
+        s.reduce(.setLength(minutes: 25), at: t0)
         s.reduce(.timer(.start), at: t0)
         s.reduce(.tick, at: t0.advanced(by: minutes(25)))
-        #expect(s.countdown.phase == .focus(.twentyFive))
+        #expect(s.countdown.phase == .focus)
         #expect(s.selection == .rest)
         #expect(s.startable == TimerDuration(seconds: 5 * 60))
         s.reduce(.timer(.start), at: t0.advanced(by: minutes(26)))
         s.reduce(.tick, at: t0.advanced(by: minutes(31)))
-        #expect(s.selection == .focus(.twentyFive))
+        #expect(s.selection == .focus)
+        #expect(s.startable == TimerDuration(seconds: 25 * 60))
     }
 
     @Test func theBreakAfterAFiftyMinuteFocusIsTenMinutes() {
@@ -131,32 +131,31 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
         var s = openState()
         s.reduce(.timer(.start), at: t0)
         s.reduce(.tick, at: t0.advanced(by: minutes(50)))
-        s.reduce(.select(.focus(.fifty)), at: t0.advanced(by: minutes(51)))
+        s.reduce(.select(.focus), at: t0.advanced(by: minutes(51)))
         s.reduce(.tick, at: t0.advanced(by: minutes(52)))
-        #expect(s.selection == .focus(.fifty))
+        #expect(s.selection == .focus)
     }
 
     @Test func aRunSaysWhatFollowsIt() {
         var s = openState()
         #expect(s.upNext == nil)
-        s.reduce(.select(.focus(.twentyFive)), at: t0)
+        s.reduce(.setLength(minutes: 25), at: t0)
         s.reduce(.timer(.start), at: t0)
-        #expect(s.upNext?.phase == .rest && s.upNext?.duration == FocusLength.twentyFive.rest)
+        #expect(s.upNext?.phase == .rest && s.upNext?.duration.seconds == 5 * 60)
         s.reduce(.tick, at: t0.advanced(by: minutes(25)))
         #expect(s.upNext == nil)
         s.reduce(.timer(.start), at: t0.advanced(by: minutes(26)))
-        #expect(s.upNext?.phase == .focus(.twentyFive) && s.upNext?.duration == FocusLength.twentyFive.duration)
-        s.reduce(.timer(.reset), at: t0.advanced(by: minutes(27)))
-        runCustom(&s, minutes: 7, at: t0.advanced(by: minutes(28)))
-        #expect(s.upNext == nil)
+        #expect(s.upNext?.phase == .focus && s.upNext?.duration.seconds == 25 * 60)
     }
 
     @Test func aChoiceIsIgnoredWhileATimerRuns() {
         var s = openState()
         s.reduce(.timer(.start), at: t0)
         s.reduce(.select(.rest), at: at(10))
-        #expect(s.selection == .focus(.fifty))
-        #expect(s.countdown.phase == .focus(.fifty))
+        s.reduce(.setLength(minutes: 3), at: at(20))
+        #expect(s.startable.seconds == 50 * 60)
+        #expect(s.selection == .focus)
+        #expect(s.countdown.phase == .focus)
     }
 }
 
@@ -216,56 +215,49 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
     }
 }
 
-@Suite struct Custom {
-    @Test func typedMinutesStartOnReturnAndBecomeTheCustomLength() {
+@Suite struct Lengths {
+    @Test func theBreakFollowsTheFocusUntilOneIsChosen() {
         var s = openState()
-        s.reduce(.select(.custom), at: t0)
-        #expect(s.wantsKeyFocus)
-        #expect(s.startable == nil)
-        for d: Digit in [.zero, .four, .five] { s.reduce(.key(.digit(d)), at: t0) }
-        #expect(s.entry.minutes == 45)
-        s.reduce(.key(.submit), at: at(10))
-        #expect(!s.wantsKeyFocus)
-        #expect(s.custom == TimerDuration(seconds: 45 * 60))
-        #expect(s.nextDeadline == at(10).advanced(by: minutes(45)))
+        #expect(s.duration(of: .rest).seconds == 10 * 60)
+        s.reduce(.setLength(minutes: 90), at: t0)
+        #expect(s.duration(of: .rest).seconds == 18 * 60)
+        s.reduce(.setLength(minutes: 1), at: t0)
+        #expect(s.duration(of: .rest).seconds == 60)
+        s.reduce(.select(.rest), at: t0)
+        s.reduce(.setLength(minutes: 7), at: t0)
+        #expect(s.startable.seconds == 7 * 60)
+        s.reduce(.select(.focus), at: t0)
+        s.reduce(.setLength(minutes: 1), at: t0)    // the same focus keeps the chosen break
+        #expect(s.duration(of: .rest).seconds == 7 * 60)
+        s.reduce(.setLength(minutes: 40), at: t0)   // a new focus brings its own
+        #expect(s.duration(of: .rest).seconds == 8 * 60)
     }
 
-    @Test func escapeWithNothingTypedFallsBackToFocus() {
+    @Test func aLengthStaysWithinTheDial() {
         var s = openState()
-        s.reduce(.select(.custom), at: t0)
-        s.reduce(.key(.cancel), at: at(100))
-        #expect(!s.surface.isOpen)
-        #expect(s.selection == .focus(.fifty))
+        s.reduce(.setLength(minutes: 0), at: t0)
+        #expect(s.startable.seconds == 60)
+        s.reduce(.setLength(minutes: 999), at: t0)
+        #expect(s.startable.seconds == NotchState.dialRange.upperBound * 60)
     }
 
-    @Test func pointerExitIsIgnoredWhileTyping() {
+    @Test func settingALengthAfterAFinishClearsIt() {
         var s = openState()
-        s.reduce(.select(.custom), at: t0)
-        s.reduce(.pointerMoved(farAway, dragging: false), at: at(100))
+        runFocus(&s, minutes: 1, at: t0)
+        s.reduce(.tick, at: at(60_000))
+        s.reduce(.setLength(minutes: 8), at: at(61_000))
+        #expect(s.countdown == .idle)
+    }
+
+    @Test func aDragOffTheOpenNotchHoldsItOpen() {
+        var s = openState()
+        s.reduce(.pointerMoved(inPanel, dragging: false), at: t0)
+        s.reduce(.pointerMoved(farAway, dragging: true), at: at(100))
         s.reduce(.tick, at: at(5_000))
-        #expect(s.surface.mode == .editing)
-        s.reduce(.keyFocusLost, at: at(6_000))
-        #expect(!s.surface.isOpen)   // outside for longer than the grace: closes at once
-    }
-
-    @Test func choosingAnotherPhaseStopsTyping() {
-        var s = openState()
-        s.reduce(.select(.custom), at: t0)
-        s.reduce(.select(.rest), at: at(10))
-        #expect(!s.wantsKeyFocus)
-        #expect(s.selection == .rest)
-    }
-
-    @Test func entryCaps() {
-        var e = DurationEntry()
-        e.push(.zero)
-        #expect(e.digits.isEmpty)
-        for _ in 0..<5 { e.push(.nine) }
-        #expect(e.digits.count == DurationEntry.capacity)
-        #expect(e.duration?.seconds == TimerDuration.range.upperBound)
-        #expect(DurationEntry().duration == nil)
-        #expect(Digit("7") == .seven)
-        #expect(Digit("٣") == nil)
+        #expect(s.layout == .expanded)
+        s.reduce(.pointerMoved(farAway, dragging: false), at: at(5_100))
+        s.reduce(.tick, at: at(5_600))
+        #expect(s.layout == .dormant)
     }
 }
 

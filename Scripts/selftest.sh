@@ -2,9 +2,7 @@
 # Runs the app's in-process smoke test: it drives the real notch panel with synthetic events.
 # Usage: Scripts/selftest.sh [output-dir]   (PNG snapshots and result.txt land there)
 # By default the app runs in the background: the panel is transparent and off-screen, never takes focus,
-# ignores the real mouse, and uses its own preferences (app.notched.Notched.tests). Checks that need keyboard focus
-# are then skipped and listed as "skip". NOTCHED_FOREGROUND=1 shows the window and asks for focus so
-# those checks run too.
+# ignores the real mouse, and uses its own preferences (app.notched.Notched.tests). NOTCHED_FOREGROUND=1 shows the window instead.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OUT=${1:-.build/selftest}

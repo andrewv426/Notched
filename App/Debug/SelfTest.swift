@@ -4,8 +4,8 @@ import NotchedCore
 
 /// An in-process smoke test, run with `NOTCHED_SELFTEST=<output dir>` (see `Scripts/selftest.sh`).
 ///
-/// It drives the real controller, panel and SwiftUI views with synthetic pointer events and key
-/// presses, waits on the real deadline alarm, renders the panel to PNG files, and writes
+/// It drives the real controller, panel and SwiftUI views with synthetic pointer, drag and scroll
+/// events, waits on the real deadline alarm, renders the panel to PNG files, and writes
 /// `result.txt`: one line per check and a final `RESULT pass=N fail=N skip=N`. The process exits
 /// non-zero on any failure.
 @MainActor
@@ -59,13 +59,29 @@ enum SelfTest {
             }
             return pixels
         }
-        func key(_ characters: String, code: UInt16) {
-            guard let panel = controller.panel,
-                  let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                               windowNumber: panel.windowNumber, context: nil, characters: characters,
-                                               charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)
-            else { check(false, "build a key event for \(characters.debugDescription)"); return }
-            panel.sendEvent(event)
+        func dial() -> DialInputView? {
+            func find(_ view: NSView) -> DialInputView? {
+                view as? DialInputView ?? view.subviews.lazy.compactMap(find).first
+            }
+            return controller.panel?.contentView.flatMap(find)
+        }
+        func drag(_ view: DialInputView, by points: CGFloat) {
+            func event(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 0), modifierFlags: [], timestamp: 0,
+                                   windowNumber: view.window?.windowNumber ?? 0, context: nil,
+                                   eventNumber: 0, clickCount: 1, pressure: 1)
+            }
+            guard let down = event(.leftMouseDown, x: 300), let dragged = event(.leftMouseDragged, x: 300 + points),
+                  let up = event(.leftMouseUp, x: 300 + points)
+            else { return check(false, "build the drag events") }
+            view.mouseDown(with: down)
+            view.mouseDragged(with: dragged)
+            view.mouseUp(with: up)
+        }
+        func wheel(_ view: DialInputView, lines: Int32) {
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0),
+                  let event = NSEvent(cgEvent: cg) else { return check(false, "build a scroll event") }
+            view.scrollWheel(with: event)
         }
 
         guard let panel = controller.panel else {
@@ -123,38 +139,32 @@ enum SelfTest {
         check(panel.ignoresMouseEvents, "dragging across the closed notch does not take the mouse")
         controller.send(.pointerMoved(farAway, dragging: false))
 
-        // MARK: Custom: type minutes, Return
+        // MARK: The dial: drag and scroll to a length, then start it
 
         controller.send(.pointerDown(onNotch))
-        let frontmost = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
-        let frontBefore = frontmost()
-        controller.send(.select(.custom))
-        check(state.surface.mode == .editing, "choosing Custom starts typing")
-        if controller.options.mayTakeKeyFocus {
-            check(await waitFor(2) { panel.isKeyWindow }, "while typing, the panel is key")
-            // A key non-activating panel reports NSApp.isActive, but the app in front stays in front:
-            // its menu bar stays, and it gets the keyboard back when typing ends.
-            check(frontmost() == frontBefore, "becoming key leaves the frontmost app in front")
+        await pause(0.8)
+        if let view = dial() {
+            drag(view, by: -5 * DurationDial.pitch)
+            check(state.startable.seconds == 55 * 60, "dragging the tape left by five minutes adds five, got \(state.startable.seconds / 60)")
+            await pause(0.3)
+            drag(view, by: 2000)
+            check(state.startable.seconds == 60, "the dial stops at one minute")
+            await pause(0.3)
+            wheel(view, lines: -1)
+            check(state.startable.seconds == 2 * 60, "a wheel click is a minute, got \(state.startable.seconds / 60)")
         } else {
-            skip("the panel becomes key while typing", "a background run never takes the keyboard; run Scripts/vm-selftest.sh")
+            check(false, "the open timer page has a dial")
         }
-        key("1", code: 18)
-        key("5", code: 23)
-        check(state.entry.minutes == 15, "typed digits are minutes, got \(state.entry.minutes)")
-        await pause(0.4)
-        _ = snapshot("03-custom")
-        key("\r", code: 36)
+        controller.send(.setLength(minutes: 15))
+        check(!panel.isKeyWindow, "setting a length never makes the panel key")
+        await pause(0.6)
+        _ = snapshot("03-dialled")
+        controller.send(.timer(.start))
         guard case .running(let run) = state.countdown else {
-            check(false, "Return starts the typed length, got \(state.countdown)")
+            check(false, "Start runs the dialled length, got \(state.countdown)")
             finish(log: log, passed: passed, failed: failed, skipped: skipped, output: output)
         }
-        check(run.total.seconds == 15 * 60 && run.phase == .custom, "Return starts 15 minutes as Custom")
-        check(state.surface.mode == .browsing, "Return stops typing")
-        check(await waitFor(2) { !panel.isKeyWindow } && panel.isVisible, "after typing, the panel gives the keyboard back and stays on screen")
-        if controller.options.mayTakeKeyFocus {
-            check(await waitFor(2) { !NSApp.isActive } && frontmost() == frontBefore,
-                  "after typing, the app is inactive again and the frontmost app is unchanged")
-        }
+        check(run.total.seconds == 15 * 60 && run.phase == .focus, "Start runs 15 minutes of focus")
 
         controller.send(.timer(.pause))
         let left = state.countdown.remaining(at: .now)
@@ -180,13 +190,16 @@ enum SelfTest {
         await measureCPU("a timer running")
         controller.send(.timer(.reset))
         check(state.layout == .dormant, "reset returns to idle and closed")
+        controller.send(.pointerDown(onNotch))
+        controller.send(.setLength(minutes: 50))
+        controller.send(.pointerDown(farAway))
         await measureCPU("idle")
 
         // MARK: Completion and the next phase
 
         guard let two = TimerDuration(seconds: 2) else { return }
         controller.send(.pointerDown(onNotch))
-        controller.send(.run(two, .focus(.fifty)))
+        controller.send(.run(two, .focus))
         controller.send(.pointerDown(farAway))
         check(state.layout == .glance, "a run starts at once, and a click outside closes the notch")
         check(await waitFor(4) { state.layout == .alert }, "at the deadline the notch pulses Done (the alarm fired)")
@@ -195,7 +208,7 @@ enum SelfTest {
         _ = snapshot("06-alert")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.ringing == nil, "clicking opens the finished timer and stops the pulse")
-        check(state.startable == FocusLength.fifty.rest, "Start would run the 10-minute break")
+        check(state.startable == state.duration(of: .rest), "Start would run the 10-minute break")
         await pause(0.8)
         _ = snapshot("07-done-open")
         controller.send(.pointerDown(farAway))
@@ -204,17 +217,9 @@ enum SelfTest {
         controller.send(.pointerDown(onNotch))
         controller.send(.run(two, .rest))
         check(await waitFor(4) { state.ringing != nil }, "a timer that finishes while the notch is open still pulses")
-        check(state.selection == .focus(.fifty), "after the break, the focus it followed is selected")
+        check(state.selection == .focus, "after the break, focus is selected")
         controller.send(.timer(.reset))
-
-        // MARK: Esc with the pointer resting on the notch
-
-        controller.send(.select(.custom))
-        key("\u{1b}", code: 53)
-        check(state.layout == .dormant, "Esc closes the notch")
-        check(state.selection == .custom, "Esc keeps Custom when it already has a length (15 minutes, from earlier)")
-        await pause(0.5)
-        check(state.layout == .dormant, "with the pointer still on the notch, it stays closed")
+        controller.send(.pointerDown(farAway))
         controller.send(.pointerMoved(farAway, dragging: false))
 
         // MARK: Agents
@@ -321,7 +326,7 @@ enum SelfTest {
         check(visible("busy-1") == nil, "a clicked finished turn leaves")
 
         guard let minute = TimerDuration(seconds: 60) else { return }
-        controller.send(.run(minute, .focus(.fifty)))
+        controller.send(.run(minute, .focus))
         check(state.layout == .combined && state.wings == [.timer, .agentsBusy(count: 2)],
               "the timer shares the wings with the agents")
         await pause(0.8)
@@ -462,7 +467,7 @@ enum SelfTest {
         controller.send(.pointerDown(farAway))
 
         controller.send(.nowPlaying(song("Second Song")))
-        controller.send(.run(minute, .focus(.fifty)))
+        controller.send(.run(minute, .focus))
         record("music-agent", .working, project: "Notched", agent: .codex,
                promptPreview: "Give each activity its own section in the notch")
         record("music-done", .done, project: "marketing-site", agent: .cursor, promptPreview: "Refresh the landing page")
@@ -487,7 +492,7 @@ enum SelfTest {
               "the compact strip extends 72 points either side")
         if let longest = TimerDuration(seconds: TimerDuration.range.upperBound) {
             controller.send(.timer(.reset))
-            controller.send(.run(longest, .custom))
+            controller.send(.run(longest, .focus))
             await pause(0.45)
             _ = snapshot("18-compact-long-timer")
         }

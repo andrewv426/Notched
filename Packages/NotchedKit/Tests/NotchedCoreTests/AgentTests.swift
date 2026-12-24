@@ -401,15 +401,15 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         let minute = TimerDuration(seconds: 60)!, hour = TimerDuration(seconds: 3600)!
         switch timer {
         case .idle: break
-        case .running: s.reduce(.run(hour, .focus(.fifty)), at: t0)
+        case .running: s.reduce(.run(hour, .focus), at: t0)
         case .paused:
-            s.reduce(.run(hour, .focus(.fifty)), at: t0)
+            s.reduce(.run(hour, .focus), at: t0)
             s.reduce(.timer(.pause), at: secs(1))
         case .doneUnseen:
-            s.reduce(.run(minute, .focus(.fifty)), at: t0)
+            s.reduce(.run(minute, .focus), at: t0)
             s.reduce(.tick, at: secs(60))
         case .doneSeen:
-            s.reduce(.run(minute, .focus(.fifty)), at: t0)
+            s.reduce(.run(minute, .focus), at: t0)
             s.reduce(.tick, at: secs(60))
             s.reduce(.pointerDown(onNotch), at: secs(61))
             s.reduce(.pointerDown(farAway), at: secs(62))

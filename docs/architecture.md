@@ -2,7 +2,7 @@
 
 ## Problem
 
-A notch timer has two parts that each look simple. One is a countdown. The other is a window that sits over the menu bar without blocking it, opens on a click, closes when the pointer leaves, and stays open while the user types. The hard parts come from time and from inputs arriving from many places: closing waits out a grace period so an overshoot does not collapse it; Pomodoro phases must advance exactly once when a run ends; the deadline has to survive sleep and a stalled main thread; a Pause click can race the completion alarm; pointer input comes from two `NSEvent` monitors, key status from the panel, and screen changes and wake from notifications. If each source owns a `Timer` and a flag, the rules end up spread across callbacks nobody can test.
+A notch timer has two parts that each look simple. One is a countdown. The other is a window that sits over the menu bar without blocking it, opens on a click, and closes when the pointer leaves. The hard parts come from time and from inputs arriving from many places: closing waits out a grace period so an overshoot does not collapse it; Pomodoro phases must advance exactly once when a run ends; the deadline has to survive sleep and a stalled main thread; a Pause click can race the completion alarm; pointer input comes from two `NSEvent` monitors, and screen changes and wake from notifications. If each source owns a `Timer` and a flag, the rules end up spread across callbacks nobody can test.
 
 The notch also shows what music is playing and controls it. The player is another app, and since macOS 15.4 the private MediaRemote framework answers only Apple's own binaries, so reading it takes a helper process. Commands can silently fail, and the player's reports arrive late and repeat.
 
@@ -25,7 +25,7 @@ controller.send(.pointerMoved(NSEvent.mouseLocation, dragging: false))
 
 // 3. A test: behaviour as data, no window, no sleeping.
 var s = NotchState(geometry: g, now: t0)
-s.reduce(.timer(.start), at: t0)                                // Focus 50
+s.reduce(.timer(.start), at: t0)                                // a 50-minute focus
 s.reduce(.tick, at: t0.advanced(by: .seconds(50 * 60)))
 #expect(s.selection == .rest)                                  // the 10-minute break is next
 ```
@@ -36,11 +36,9 @@ s.reduce(.tick, at: t0.advanced(by: .seconds(50 * 60)))
 flowchart LR
   V[Views] --> C[NotchController.send]
   M[Mouse monitors] -- ".pointerMoved / .pointerDown" --> C
-  P[Panel: key presses, resignKey] -- ".key / .keyFocusLost" --> C
   N[Screen change / wake] -- ".screensChanged / .tick" --> C
   C -- "reduce(event, at: now)" --> S[(NotchState)]
   S -- "capturesPointer" --> PW[panel.ignoresMouseEvents]
-  S -- "wantsKeyFocus" --> PK[panel key status]
   S -- "geometry.canvas" --> PF[panel frame]
   S -- "nextDeadline" --> DA[DeadlineAlarm]
   DA -- ".tick" --> C
@@ -60,7 +58,7 @@ flowchart LR
   S -. "observed" .-> V
 ```
 
-**One value, one mutator.** `NotchState` (in `NotchedCore`, no AppKit) holds `countdown`, `entry`, `surface` and `geometry`. `reduce(event, at: now)` is the only way to change it. The mutators on the parts are `internal`, so the app target has no second route.
+**One value, one mutator.** `NotchState` (in `NotchedCore`, no AppKit) holds `countdown`, `surface` and `geometry`. `reduce(event, at: now)` is the only way to change it. The mutators on the parts are `internal`, so the app target has no second route.
 
 **Time is timestamps, never counters.** `Countdown.running` stores a `ContinuousClock` deadline; remaining time is derived. `Surface` stores which side of the shape the pointer is on and since when, so the leave grace period is a comparison. The domain holds no timers: `nextDeadline` is the earliest instant anything changes on its own, and the shell keeps one wake-up armed for it.
 
@@ -70,7 +68,7 @@ flowchart LR
 
 **A fixed canvas.** The panel's frame is the union of every layout's rect and changes only when screens change. SwiftUI springs the black shape inside it. Click-through is `ignoresMouseEvents = !capturesPointer`, and one rect per layout answers both "is the pointer on the notch?" and "does the window take this click?".
 
-**Key focus only while editing.** An open notch never becomes key, so it never takes keystrokes. Choosing Custom (or clicking the time) makes the non-activating panel key; the frontmost app stays in front, and gets the keyboard back when editing ends (the panel is ordered out and back while it may no longer become key, instead of calling `resignKey()`). Key presses go through `NotchPanel.sendEvent` to `.key` events, so there is no SwiftUI focus to manage.
+**The panel is never key.** It never takes keystrokes from the app in front. Lengths are set with the pointer: `DurationDial` takes drags and scroll events in one AppKit view, because SwiftUI has no scroll-wheel gesture, and sends `.setLength`. A drag that began on the open notch holds it open even when it leaves the shape.
 
 **One meter, one accent.** The look is white on black, in `Palette`. The one accent marks two things: the point a run has reached, and what waits for the user. Anything measured is a row of notches (`Notches`) or, in the closed notch, the same notches around a dial (`Dial`), which is also the app icon. `Ruler` in the package decides what a notch stands for, so the scale is tested headless. Icons are drawn by `Glyph` on one grid with one pen. The dial redraws when a notch lights, not on every frame. Moving parts stop when Reduce Motion is on.
 
@@ -98,6 +96,7 @@ Three candidates were designed in parallel (Claude Opus 5.5, GPT-6.2 Sol, Gemini
 - **From the cross-judge:** a timer that finishes while the notch is already open still rings (only *opening* the notch acknowledges, not *being* open); one public mutator instead of `reduce` plus `reducing`; and the shell re-samples the pointer when the layout changes under a still cursor, so the canvas never keeps taking clicks after Esc.
 - **Rejected:** candidate 2's trigger strip below the notch (the user asked to hover the notch itself) and its resized window; candidate 3's effect-returning reducer and pointer position in observed state (every mouse move re-rendered SwiftUI).
 - **Redesign (Pomodoro):** click to open instead of hover (a dwell kept opening it on the way to the menu bar), Focus 50/25 with matching breaks and Custom minutes, silent completion, and a smaller panel whose content fades in after the shape springs open.
+- **Redesign (dial):** Custom and typed minutes gave way to a tape of minutes to drag or scroll, with presets. The panel no longer becomes key for anything, which removed the editing mode and the keyboard handback.
 - **Agents:** an inbox of files instead of a socket, HTTP or a URL scheme, because a file waits on disk while Notched is not running and is the status, not an event about it. Four agents through their own hooks (Claude Code, Codex, Cursor, Antigravity), each in its own file in the home folder, so the same hooks fire in a terminal, in the agent's app and in T3 Code, which runs the real CLIs. Reading T3 Code's database was rejected: it would cover only T3 Code. Codex and Antigravity read a hook's stdout as an answer, so the helper prints `{}` for them; Antigravity's `PreToolUse` is not used because its output is a permission decision. No sound. Clicking a row activates the agent's already running app by bundle id (Terminal, T3 Code, ChatGPT, Cursor, Antigravity); T3 Code has no thread deep link to open.
 - **Music:** the vendored [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) (BSD-3, tag v0.9.0) in `/usr/bin/perl`, because an unentitled process gets no now-playing info from MediaRemote on macOS 15.4 and later (probed on macOS 27: nil in-process, full info through perl), it covers browser tabs, and it needs no permission. AppleScript to Music and Spotify was rejected for v1: it misses browsers and needs an Automation prompt per app. Stop is in the right-click menu; the page has previous, play/pause and next.
 - **Look:** black and white with a single accent instead of a colour per phase and status, because five colours in a 32-point strip competed with each other. The Agents page is as tall as its list when it opens and then only grows, since a row cleared under the pointer would otherwise shrink the panel away from it and start the leave grace period. The tabs keep one order and place, where the chips before them reshuffled on each switch.

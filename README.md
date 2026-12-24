@@ -4,10 +4,11 @@
 
 A timer that lives in your MacBook's notch.
 
-- **Click the notch** and it opens into a timer. Pick Focus 50, Focus 25, Break or Custom, then press play. For Custom, type minutes (45 → 45:00) and press Return. Move the pointer away and the notch closes by itself.
+- **Click the notch** and it opens into a timer. Pick Focus or Break, set the length, then press play. Move the pointer away and the notch closes by itself.
+- **Set the length** by dragging the tape of minutes, or scrolling over it, anywhere from 1 to 180. Or click a preset: 25, 50 or 90 for a focus, 5, 10 or 15 for a break.
 - **Glance while it runs.** Closed, the notch grows thin wings: a small dial filling up on the left, the time left on the right.
 - **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
-- **Pomodoro.** A break follows each focus: 10 minutes after a 50, 5 after a 25. When a phase ends, the next one is already selected, so starting it is one click.
+- **Pomodoro.** A break follows each focus, a fifth as long (10 minutes after a 50, 5 after a 25) unless you set your own. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: the dial turns orange and pulses until you open the notch.
 - **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
@@ -88,7 +89,7 @@ Agent/                      notched-agent, the hook helper (embedded in Notched.
 Shared/                     process-table lookups used by the app and the helper
   Debug/                    the in-app self-test (Debug builds only)
 Packages/NotchedKit/
-  Sources/NotchedCore/      every rule: countdown, phases, opening, typing, agents, music, the Mac's status, layout geometry
+  Sources/NotchedCore/      every rule: countdown, phases, opening, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
 Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
@@ -101,6 +102,6 @@ docs/architecture.md        how the pieces fit, and why
 |---|---|
 | `./Scripts/verify.sh` | Package build, all tests, the hooks script test (temporary files only), app build, disk image |
 | `./Scripts/verify.sh --ui` | The above, plus the in-app self-test in the background |
-| `Scripts/vm-selftest.sh` | `verify.sh` inside the Tart VM, then the self-test in the foreground there, so the keyboard-focus checks run too, then the live media check: the real adapter against a fixture player, which must receive every playback command, and the VM's volume |
+| `Scripts/vm-selftest.sh` | `verify.sh` inside the Tart VM, then the self-test in the foreground there, on a real screen, then the live media check: the real adapter against a fixture player, which must receive every playback command, and the VM's volume |
 
-The self-test drives the real panel with synthetic pointer events, key presses and now-playing events, waits on the real deadline alarm, and renders the panel to PNG files in `.build/selftest/`. In the background it uses an off-screen synthetic notch, never takes the keyboard, never reads or controls a real player or the volume, and shows made-up figures on the Status page. One check reads this Mac's own figures and tests that they are plausible. The live media check refuses to run anywhere but a virtual Mac.
+The self-test drives the real panel with synthetic pointer, drag, scroll and now-playing events, waits on the real deadline alarm, and renders the panel to PNG files in `.build/selftest/`. In the background it uses an off-screen synthetic notch, never reads or controls a real player or the volume, and shows made-up figures on the Status page. One check reads this Mac's own figures and tests that they are plausible. The live media check refuses to run anywhere but a virtual Mac.

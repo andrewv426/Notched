@@ -28,21 +28,10 @@ struct ExpandedPanel: View {
                     .id(state.page)
                     .transition(.opacity)
                 Spacer(minLength: state.geometry.notch.width)
-                if state.surface.mode == .editing {
-                    HStack(spacing: 6) {
-                        Text("minutes, then")
-                        GlyphIcon(.enter, size: 11)
-                    }
-                    .font(.label(11))
-                    .foregroundStyle(Palette.tertiary)
-                    .transition(.opacity)
-                } else {
-                    Tabs(state: state) { page in
-                        let order = state.pages
-                        travel.forward = (order.firstIndex(of: page) ?? 0) > (order.firstIndex(of: state.page) ?? 0)
-                        send(.showPage(page))
-                    }
-                    .transition(.opacity)
+                Tabs(state: state) { page in
+                    let order = state.pages
+                    travel.forward = (order.firstIndex(of: page) ?? 0) > (order.firstIndex(of: state.page) ?? 0)
+                    send(.showPage(page))
                 }
             }
             .padding(.leading, 20)
@@ -57,7 +46,6 @@ struct ExpandedPanel: View {
                 .modifier(Arrive(order: 1))
         }
         .animation(Motion.swap, value: state.page)
-        .animation(Motion.swap, value: state.surface.mode)
         .animation(Motion.swap, value: state.pages)
     }
 
