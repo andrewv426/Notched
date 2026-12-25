@@ -146,7 +146,7 @@ public struct AgentBoard: Equatable, Sendable {
         expanded.formIntersection(snapshot.map(\.id))
         let current = Dictionary(snapshot.map { ($0.id, $0.stamp) }, uniquingKeysWith: { a, _ in a })
         marks = marks.filter { current[$0.key] == $0.value.stamp }
-        for s in snapshot where s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
+        for s in snapshot where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
             marks[s.id] = Mark(stamp: s.stamp, notice: .cleared)
         }
     }
@@ -178,7 +178,8 @@ public struct AgentBoard: Equatable, Sendable {
     mutating func activate(_ id: AgentSessionID, at now: Instant) {
         guard let s = listed(id) else { return }
         let asking = calling(under: s)
-        dismiss(id)
+        // a finished subagent has nothing to dismiss, so it stays listed
+        if s.parent == nil || s.status.needsInput { dismiss(id) }
         for child in asking { dismiss(child.id) }
         focusRequest = AgentFocusRequest(session: id, host: s.host, at: now)
     }

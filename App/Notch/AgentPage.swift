@@ -147,13 +147,14 @@ private struct Disclosure: View {
             .foregroundStyle(Palette.secondary)
             .padding(.horizontal, 8)
             .frame(height: 23)
-            .background(Palette.fill, in: Capsule())
-            .contentShape(Rectangle())
+            .background(Palette.fillHover, in: Capsule())
             .fixedSize()
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(Touch(hoverScale: 1.05))
         .help(entry.isExpanded ? "Hide subagents" : "Show subagents")
-        .accessibilityLabel("\(title), \(entry.isExpanded ? "expanded" : "collapsed")")
+        .accessibilityLabel("Subagents, \(title), \(entry.isExpanded ? "expanded" : "collapsed")")
     }
 }
 
@@ -190,10 +191,11 @@ private struct SubagentRow: View {
             }
             .buttonStyle(Touch(hoverScale: 1))
             .help("Bring \(session.id.tool.name)'s app to the front")
+            .accessibilityLabel("\(session.name ?? "Subagent"), \(session.status.rawValue), \(session.detail)")
             if dismissable { DismissButton(action: dismiss) }
         }
-        // Indented to where the session's name starts.
-        .padding(.leading, 16)
+        // the name starts where the session's does
+        .padding(.leading, 26)
         .padding(.trailing, dismissable ? 2 : 8)
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.fill.opacity(hovering ? 1 : 0)))

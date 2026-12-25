@@ -287,7 +287,8 @@ public enum HookMapping {
         }
         guard child != nil || input.event == .prompt else {
             switch input.event {
-            case .toolStarted, .toolFinished, .question, .permission: return [parent()].compactMap { $0 }
+            case .toolStarted, .toolFinished, .question, .permission:
+                return context.tool == .antigravity ? [] : [parent()].compactMap { $0 }
             case .prompt, .finished, .failed, .ended: return []
             }
         }
@@ -297,8 +298,11 @@ public enum HookMapping {
         record?.parent = input.sessionID
         record?.name = child?.name ?? subagent.name
         // A subagent running a tool also shows its parent at work, as it did before subagents had records.
+        // Not while the parent asks something itself: only its own next event answers that. A permission
+        // without a detail is the second notice of this subagent's own prompt, which is now over.
         // An Antigravity subagent is a conversation of its own and never wrote its parent's.
-        let updatesParent = usesTool && context.tool != .antigravity && previous(input.sessionID) != nil
+        let asks = previous(input.sessionID).map { $0.status == .question || ($0.status == .permission && $0.toolDetail != nil) }
+        let updatesParent = usesTool && context.tool != .antigravity && asks == false
         return [record, updatesParent ? parent() : nil].compactMap { $0 }
     }
 

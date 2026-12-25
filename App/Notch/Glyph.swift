@@ -5,9 +5,10 @@ import SwiftUI
 enum Glyph {
     case timer, agents, status
     case reset, previous, next
-    case save, check, close, enter, branch, chevron
+    case save, check, close, enter, branch
     case key, question, alert
     case speaker, speakerLow, speakerOff
+    case chevron
 
     fileprivate func draw(_ p: inout Path) {
         func line(_ points: (CGFloat, CGFloat)...) {

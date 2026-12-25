@@ -476,6 +476,18 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(inbox.records["a1"]?.status == .done && inbox.records["s"]?.status == .working)
     }
 
+    @Test func aSubagentAtWorkDoesNotAnswerWhatItsParentAsks() {
+        let inbox = Inbox()
+        inbox.hook(claude("UserPromptSubmit"))
+        inbox.hook(claude("SubagentStart", agent: "a1"))
+        inbox.hook(claude("PermissionRequest", extra: #","tool_name":"Bash","tool_input":{"command":"rm x"}"#))
+        inbox.hook(claude("PostToolUse", agent: "a1", extra: #","tool_name":"Read""#))
+        #expect(inbox.records["s"]?.status == .permission && inbox.records["s"]?.toolDetail == "rm x")
+        #expect(inbox.records["a1"]?.status == .working)
+        inbox.hook(claude("PostToolUse", extra: #","tool_name":"Bash""#))
+        #expect(inbox.records["s"]?.status == .working)
+    }
+
     @Test func aStoppedSubagentIsNotReopenedByItsLateToolEvent() {
         let inbox = Inbox()
         inbox.hook(claude("UserPromptSubmit"))
@@ -607,6 +619,14 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         s.reduce(.agents([session("p", .working), child("a", .permission)]), at: secs(1))
         s.reduce(.agentActivated(id("a")), at: secs(2))
         #expect(s.agents.focusRequest == AgentFocusRequest(session: id("a"), host: "com.apple.Terminal", at: secs(2)))
+    }
+
+    @Test func aFinishedSubagentStaysListedWhenClickedAndAfterARelaunch() {
+        var s = launched()
+        s.reduce(.agents([session("p", .working), child("a", .done), child("b", .done, since: -60)]), at: secs(1))
+        s.reduce(.agentActivated(id("a")), at: secs(2))
+        #expect(s.agents.focusRequest?.session == id("a"))
+        #expect(entry(s)?.subagents.map(\.id) == [id("a"), id("b")])
     }
 
     @Test func subagentsLeaveWithTheirSession() {
