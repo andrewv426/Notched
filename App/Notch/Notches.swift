@@ -208,6 +208,54 @@ private final class BarsView: LoopView {
     }
 }
 
+/// One slow ring outwards, then a rest: something is waiting. Under Reduce Motion there is none.
+struct Knock: View {
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !reduceMotion {
+            Loop { KnockView(size: size) }.frame(width: size, height: size)
+        }
+    }
+}
+
+private final class KnockView: LoopView {
+    init(size: CGFloat) {
+        let ring = CAShapeLayer()
+        ring.frame = CGRect(x: 0, y: 0, width: size, height: size)
+        ring.path = CGPath(ellipseIn: ring.bounds, transform: nil)
+        ring.lineWidth = 1.5
+        ring.strokeColor = NSColor(Palette.accent).cgColor
+        ring.fillColor = nil
+        ring.opacity = 0
+        super.init(layers: [ring])
+    }
+
+    override func animate() {
+        for ring in loops where ring.animation(forKey: "knock") == nil {
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 0.7
+            grow.toValue = 1.9
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.8
+            fade.toValue = 0
+            for part in [grow, fade] {
+                part.beginTime = 0.9
+                part.duration = 1.3
+                part.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                part.fillMode = .backwards
+            }
+            let knock = CAAnimationGroup()
+            knock.animations = [grow, fade]
+            knock.duration = 2.2
+            knock.repeatCount = .infinity
+            knock.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            ring.add(knock, forKey: "knock")
+        }
+    }
+}
+
 /// Layers that repeat one small animation for as long as they show. macOS's window server plays it:
 /// a SwiftUI animation that never ends redraws the whole notch from this app for every frame.
 private class LoopView: NSView {
