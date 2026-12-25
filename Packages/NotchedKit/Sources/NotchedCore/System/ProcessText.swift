@@ -30,15 +30,25 @@ public enum ProcessText {
         }
     }
 
-    /// `nettop -P -L 1 -x -n -J bytes_in,bytes_out`: a header, then `name.pid,in,out,`. A name may
-    /// hold dots, spaces and commas.
-    public static func nettop(_ output: String) -> [(pid: Int32, received: Double, sent: Double)] {
-        output.split(separator: "\n").compactMap { line in
+    /// `nettop -L 1 -x -n -J bytes_in,bytes_out`: a header, then for each process `name.pid,in,out,`
+    /// followed by its connections, `tcp4 here<->there,in,out,`. A name may hold dots, spaces and commas.
+    public static func nettop(_ output: String) -> [(pid: Int32, connections: [String: Carried])] {
+        var rows: [(pid: Int32, connections: [String: Carried])] = []
+        for line in output.split(separator: "\n") {
             let fields = line.split(separator: ",")
-            guard fields.count >= 3, let received = Double(fields[fields.count - 2]), let sent = Double(fields[fields.count - 1]),
-                  let pid = fields[fields.count - 3].split(separator: ".").last.flatMap({ Int32($0) }) else { return nil }
-            return (pid, received, sent)
+            guard fields.count >= 3, let received = Double(fields[fields.count - 2]),
+                  let sent = Double(fields[fields.count - 1]) else { continue }
+            let name = fields[fields.count - 3]
+            if name.contains("<->") {
+                guard !rows.isEmpty else { continue }
+                // listening sockets can share both ends
+                let same = rows[rows.count - 1].connections[String(name)] ?? Carried(received: 0, sent: 0)
+                rows[rows.count - 1].connections[String(name)] = Carried(received: same.received + received, sent: same.sent + sent)
+            } else if let pid = name.split(separator: ".").last.flatMap({ Int32($0) }) {
+                rows.append((pid, [:]))
+            }
         }
+        return rows
     }
 
     private static func seconds(_ text: Substring) -> Double? {

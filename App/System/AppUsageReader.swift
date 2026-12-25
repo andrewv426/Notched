@@ -14,33 +14,27 @@ actor AppUsageReader {
     private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         .map { unsafeBitCast($0, to: Responsible.self) }
 
-    private let timebase: Double = {
-        var info = mach_timebase_info_data_t()
-        mach_timebase_info(&info)
-        return Double(info.numer) / Double(info.denom)
-    }()
-
-    func read(_ metric: StatusMetric) -> UsageReading {
+    func read(_ metric: StatusMetric) async -> UsageReading {
         let content: UsageReading.Content = switch metric {
-        case .cpu: .processes(processorTimes())
-        case .memory: .processes(footprints())
+        case .cpu: .processes(await processorTimes())
+        case .memory: .processes(await footprints())
         case .power: .processes(Self.pids().compactMap(energy))
-        case .network: .processes(traffic())
+        case .network: .processes(await traffic())
         case .storage: .apps(Self.installed())
         }
         return UsageReading(metric: metric, content: content, cores: ProcessInfo.processInfo.activeProcessorCount)
     }
 
-    private func processorTimes() -> [ProcessUsage] {
-        ProcessText.ps(Self.output("/bin/ps", "-Axwwo", "pid=,time=,comm=")).map {
+    private func processorTimes() async -> [ProcessUsage] {
+        ProcessText.ps(await Self.output("/bin/ps", "-Axwwo", "pid=,time=,comm=")).map {
             ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.command), cpu: $0.cpu)
         }
     }
 
     /// Footprints, the figure Activity Monitor calls Memory. The kernel gives an app only its own
     /// user's; `top` has everyone's, and costs most of a second of processor time a run.
-    private func footprints() -> [ProcessUsage] {
-        ProcessText.top(Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).map {
+    private func footprints() async -> [ProcessUsage] {
+        ProcessText.top(await Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).map {
             ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.pid == 0 ? "kernel_task" : "pid \($0.pid)"), memory: $0.footprint)
         }
     }
@@ -51,10 +45,11 @@ actor AppUsageReader {
         return ProcessUsage(pid: pid, app: Self.app(of: pid, else: "pid \(pid)"), energy: Double(usage.ri_energy_nj) / 1e9)
     }
 
-    /// Traffic off this Mac only: `external` leaves out loopback.
-    private func traffic() -> [ProcessUsage] {
-        ProcessText.nettop(Self.output("/usr/bin/nettop", "-P", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).map {
-            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: "pid \($0.pid)"), received: $0.received, sent: $0.sent)
+    /// Traffic off this Mac only: `external` leaves out loopback. `nettop` can measure a
+    /// rate itself (`-d`), but spends a whole core doing it.
+    private func traffic() async -> [ProcessUsage] {
+        ProcessText.nettop(await Self.output("/usr/bin/nettop", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).map {
+            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: "pid \($0.pid)"), connections: $0.connections)
         }
     }
 
@@ -97,7 +92,7 @@ actor AppUsageReader {
         return result == 0 ? info : nil
     }
 
-    private static func output(_ tool: String, _ arguments: String...) -> String {
+    private static func output(_ tool: String, _ arguments: String...) async -> String {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(filePath: tool)
         process.arguments = arguments
@@ -106,8 +101,14 @@ actor AppUsageReader {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         guard (try? process.run()) != nil else { return "" }
-        let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
-        process.waitUntilExit()
+        // leaving the view ends the tool too, or the next one would wait for it
+        let data = await withTaskCancellationHandler {
+            let data = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
+            process.waitUntilExit()
+            return data
+        } onCancel: {
+            process.terminate()
+        }
         return String(decoding: data, as: UTF8.self)
     }
 }

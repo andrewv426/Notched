@@ -61,7 +61,7 @@ struct AppUsageView: View {
             return Row(id: app.id, name: app.name, note: note, value: value,
                        share: app.value / top)
         }
-        if board.metric == .storage, let disk, let apps = board.rows {
+        if board.metric == .storage, let disk, let apps = board.rows, !apps.isEmpty {
             let rest = max(disk.used - apps.reduce(0) { $0 + $1.value }, 0)
             rows.append(Row(id: "", name: "Everything else on the disk", note: "", value: .storage(rest), share: 0))
         }
@@ -81,7 +81,7 @@ struct AppUsageView: View {
                 }
                 .buttonStyle(Touch(hoverScale: 1.03))
                 .foregroundStyle(Palette.ink)
-                .accessibilityLabel("Back to Status")
+                .accessibilityLabel("\(board.metric.usageTitle), back to Status")
                 Spacer()
                 if board.unsized > 0 { Text("\(board.unsized) not sized").foregroundStyle(Palette.tertiary) }
             }
@@ -106,7 +106,12 @@ struct AppUsageView: View {
     private var list: some View {
         let rows = rows
         if rows.isEmpty {
-            Text(board.rows == nil ? "Measuring…" : board.metric == .power ? "No energy by app from this Mac" : "Nothing right now")
+            let nothing = switch board.metric {
+            case .power: "No energy by app from this Mac"
+            case .storage: "Spotlight has no app sizes"
+            default: "Nothing right now"
+            }
+            Text(board.rows == nil ? "Measuring…" : nothing)
                 .font(.label(12))
                 .foregroundStyle(Palette.tertiary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -125,7 +130,7 @@ struct AppUsageView: View {
     private func row(_ row: Row) -> some View {
         HStack(spacing: 8) {
             Text(row.name).foregroundStyle(Palette.ink).truncationMode(.middle)
-            Text(row.note).font(.label(10)).foregroundStyle(Palette.tertiary)
+            Text(row.note).font(.label(10)).foregroundStyle(Palette.tertiary).layoutPriority(1)
             Spacer(minLength: 0)
             Capsule()
                 .fill(Palette.secondary)

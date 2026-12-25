@@ -12,6 +12,8 @@ final class AppUsageSampler {
         self.deliver = deliver
     }
 
+    func stop() { reflect(nil) }
+
     func reflect(_ metric: StatusMetric?) {
         guard metric != self.metric else { return }
         self.metric = metric

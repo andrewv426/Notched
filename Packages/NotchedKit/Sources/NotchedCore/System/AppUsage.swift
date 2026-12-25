@@ -1,3 +1,14 @@
+/// What one connection has carried since it opened, in bytes.
+public struct Carried: Equatable, Sendable {
+    public var received: Double
+    public var sent: Double
+
+    public init(received: Double, sent: Double) {
+        self.received = received
+        self.sent = sent
+    }
+}
+
 /// One process at one look, filed under the app it works for. The counters only grow. Anything macOS
 /// keeps from apps, or that was not asked for, is nil.
 public struct ProcessUsage: Equatable, Sendable {
@@ -9,19 +20,17 @@ public struct ProcessUsage: Equatable, Sendable {
     public var memory: Double?
     /// Joules of processor energy since it started.
     public var energy: Double?
-    /// Bytes over the network, down and up.
-    public var received: Double?
-    public var sent: Double?
+    /// Its open connections, by their two ends. Kept apart because a process's total falls when one closes.
+    public var connections: [String: Carried]?
 
     public init(pid: Int32, app: String, cpu: Double? = nil, memory: Double? = nil,
-                energy: Double? = nil, received: Double? = nil, sent: Double? = nil) {
+                energy: Double? = nil, connections: [String: Carried]? = nil) {
         self.pid = pid
         self.app = app
         self.cpu = cpu
         self.memory = memory
         self.energy = energy
-        self.received = received
-        self.sent = sent
+        self.connections = connections
     }
 }
 
@@ -88,7 +97,9 @@ public struct AppUsageBoard: Equatable, Sendable {
         switch reading.content {
         case .apps(let apps):
             unsized = apps.count { $0.bytes == nil }
-            rows = Self.ranked(apps.compactMap { app in app.bytes.map { AppUsage(name: app.name, value: $0) } })
+            // the same app may sit in both Applications folders
+            let sizes = Dictionary(apps.compactMap { app in app.bytes.map { (app.name, $0) } }, uniquingKeysWith: +)
+            rows = Self.ranked(sizes.map { AppUsage(name: $0.key, value: $0.value) })
         case .processes(let processes):
             var seconds: Double?
             if let last {
@@ -137,16 +148,21 @@ public struct AppUsageBoard: Equatable, Sendable {
         case .power:
             return grown(\.energy).map { AppUsage(name: process.app, value: $0 / seconds) }
         case .network:
-            // a process is listed only while it has connections, so one that is new here may have
-            // counted long before now
-            guard old != nil, let down = grown(\.received), let up = grown(\.sent) else { return nil }
+            // a connection that was not there last time opened since. one that went back is another
+            // with the same ends
+            var down = 0.0, up = 0.0
+            for (ends, now) in process.connections ?? [:] {
+                let was = old?.connections?[ends] ?? Carried(received: 0, sent: 0)
+                down += max(now.received - was.received, 0)
+                up += max(now.sent - was.sent, 0)
+            }
             return AppUsage(name: process.app, value: (down + up) / seconds, upload: up / seconds)
         case .storage:
             return nil
         }
     }
 
-    /// Ties and idle apps: by name, so rows do not swap places; nothing that would print as zero.
+    /// Ties go by name, so rows do not swap places.
     private static func ranked(_ apps: [AppUsage]) -> [AppUsage] {
         apps.filter { $0.value > 0 }.sorted { $0.value != $1.value ? $0.value > $1.value : $0.name < $1.name }
     }

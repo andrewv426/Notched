@@ -105,7 +105,7 @@ public enum WingContent: Equatable, Sendable {
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `wantsKeyFocus`, `capturesPointer`,
-/// `ringing`, `statusPace`, `usageRequest`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
+/// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
 /// effect values and no callbacks out of the domain, so replaying an event or reconciling twice
 /// converges.
 public struct NotchState: Equatable, Sendable {
@@ -327,11 +327,11 @@ public struct NotchState: Equatable, Sendable {
         [.timer] + (media.nowPlaying == nil ? [] : [.music]) + (agents.visible.isEmpty ? [] : [.agents]) + [.status]
     }
 
-    /// How often to read the Mac's counters.
-    public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }
-
     /// The metric whose apps to keep reading. Nil, which is nearly always, reads none.
     public var usageRequest: StatusMetric? { system.usage?.metric }
+
+    /// How often to read the Mac's counters.
+    public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }
 
     /// The panel is key exactly while the user is typing a custom length.
     public var wantsKeyFocus: Bool { surface.mode == .editing }

@@ -720,8 +720,7 @@ enum SelfTest {
             (0..<(place < 3 ? 5 - place : 1)).map { helper in
                 let size = 1 / Double((place + 1) * (place + 1))
                 return ProcessUsage(pid: Int32(place * 10 + helper), app: app, cpu: step * size, memory: size * 7e8,
-                                    energy: step * size * 2, received: step * size * 9e5,
-                                    sent: step * size * 9e4)
+                                    energy: step * size * 2, connections: ["a": Carried(received: step * size * 9e5, sent: step * size * 9e4)])
             }
         }), cores: 12)
     }

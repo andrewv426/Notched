@@ -48,13 +48,14 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
         #expect(s.system.usage?.rows?.first?.value == 2)
     }
 
-    @Test func networkCountsOnlyProcessesSeenTwice() {
+    @Test func aConnectionClosingDoesNotHideTheOthers() {
         var s = browsing(.network)
-        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", received: 1_000, sent: 1_000)]), at: secs(1))
-        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", received: 7_000, sent: 3_000),
-                                      // its count may go back further than the last look
-                                      ProcessUsage(pid: 2, app: "B", received: 9_000_000, sent: 0)]), at: secs(3))
-        #expect(s.system.usage?.rows?.map(\.name) == ["A"])
+        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", connections: [
+            "big": Carried(received: 9_000_000, sent: 9_000), "small": Carried(received: 1_000, sent: 1_000),
+        ])]), at: secs(1))
+        s.reduce(processes(.network, [ProcessUsage(pid: 1, app: "A", connections: [
+            "small": Carried(received: 5_000, sent: 2_000), "opened since": Carried(received: 2_000, sent: 1_000),
+        ])]), at: secs(3))
         #expect(s.system.usage?.rows?.first?.value == 4_000 && s.system.usage?.rows?.first?.upload == 1_000)
     }
 
@@ -70,8 +71,11 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
         var s = browsing(.storage)
         s.reduce(.usage(UsageReading(metric: .storage, content: .apps([
             InstalledApp(name: "Small", bytes: 1), InstalledApp(name: "Unknown", bytes: nil), InstalledApp(name: "Big", bytes: 9),
+            // the same app in both Applications folders
+            InstalledApp(name: "Small", bytes: 2),
         ]))), at: secs(1))
         #expect(s.system.usage?.rows?.map(\.name) == ["Big", "Small"])
+        #expect(s.system.usage?.rows?.last?.value == 3)
         #expect(s.system.usage?.unsized == 1)
     }
 
@@ -130,10 +134,17 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
     }
 
     @Test func nettopNamesMayHoldDotsAndSpaces() {
-        let rows = ProcessText.nettop(",bytes_in,bytes_out,\nGrok Bot.999,33457,42128,\ncom.apple.WebKi.12,1,2,\n")
+        let rows = ProcessText.nettop("""
+        ,bytes_in,bytes_out,
+        Grok Bot.999,30,42,
+        tcp4 10.0.0.2:51<->10.0.0.3:443,10,40,
+        udp4 *:5353<->*:*,15,1,
+        udp4 *:5353<->*:*,5,1,
+        com.apple.WebKi.12,1,2,
+        """)
         #expect(rows.map(\.pid) == [999, 12])
-        #expect(rows.map(\.received) == [33_457, 1])
-        #expect(rows.map(\.sent) == [42_128, 2])
+        #expect(rows.first?.connections == ["tcp4 10.0.0.2:51<->10.0.0.3:443": Carried(received: 10, sent: 40),
+                                            "udp4 *:5353<->*:*": Carried(received: 20, sent: 2)])
     }
 
     @Test func aHelperBelongsToTheOutermostApp() {

@@ -36,7 +36,7 @@ struct ShellOptions {
 ///   AdapterSource (the adapter's stream)   → .nowPlaying
 ///   SystemVolume (CoreAudio listeners)     → .outputVolume
 ///   SystemSampler (kernel, IOKit, disk)    → .system
-///   AppUsageSampler (ps, nettop, kernel)   → .usage
+///   AppUsageSampler (ps, top, nettop, …)   → .usage
 ///   views                                  → everything else
 ///
 /// Outputs ← `reconcile` (each one does nothing when AppKit already matches):
@@ -117,6 +117,7 @@ final class NotchController {
 
     /// Ends the adapter process, which would otherwise outlive the app until its next write.
     func stop() {
+        usageSampler?.stop()
         mediaSource?.stop()
     }
 
