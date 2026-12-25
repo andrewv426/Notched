@@ -27,6 +27,7 @@ struct ExpandedPanel: View {
                 title
                     .id(state.page)
                     .transition(.opacity)
+                    .frame(maxWidth: (state.activeRect.width - state.geometry.notch.width) / 2 - 20, alignment: .leading)
                 Spacer(minLength: state.geometry.notch.width)
                 if state.surface.mode == .editing {
                     HStack(spacing: 6) {
@@ -110,7 +111,6 @@ struct StripLabel: View {
             .font(.label(12))
             .foregroundStyle(color)
             .lineLimit(1)
-            .fixedSize()
             .contentTransition(.opacity)
     }
 }

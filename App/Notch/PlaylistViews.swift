@@ -108,8 +108,8 @@ struct PlaylistPicker: View {
             .padding(.bottom, 14)
         }
         .scrollIndicators(.never)
-        // the list runs off the rounded bottom edge instead of stopping short of it
-        .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+        // a list that scrolls runs off the rounded bottom edge instead of stopping short of it
+        .mask(LinearGradient(stops: [.init(color: .black, location: playlists.count > 3 ? 0.7 : 1), .init(color: .clear, location: 1)],
                              startPoint: .top, endPoint: .bottom))
     }
 }

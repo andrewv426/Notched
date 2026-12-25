@@ -481,10 +481,10 @@ enum SelfTest {
         check(sections.map(\.page) == activityPages, "the timer and agent counts occupy opposite wings")
         // beside a cutout the sections leave it free, without one they meet in the middle
         let gap = g.hasHardwareNotch ? (g.notch.minX, g.notch.maxX) : (g.notch.midX, g.notch.midX)
-        check(sections.map { $0.rect.width } == [72, 72] &&
+        check(sections.map { $0.rect.width } == [78, 78] &&
               sections.allSatisfy { $0.rect.minY == g.notch.minY && $0.rect.height == g.notch.height } &&
               sections[0].rect.maxX == gap.0 && sections[1].rect.minX == gap.1 && state.activeRect.midX == g.notch.midX,
-              "the compact strip extends 72 points either side")
+              "the compact strip extends 78 points either side")
         if let longest = TimerDuration(seconds: TimerDuration.range.upperBound) {
             controller.send(.timer(.reset))
             controller.send(.run(longest, .custom))

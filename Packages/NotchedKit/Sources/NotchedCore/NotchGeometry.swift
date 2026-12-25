@@ -125,8 +125,9 @@ public struct NotchGeometry: Equatable, Sendable {
         static let activitySideWidth: CGFloat = 86
         static let agentWidth: CGFloat = 106
         static let agentBadgeWidth: CGFloat = 54
-        static let timerAgentWidth: CGFloat = 72
-        static let panelWing: CGFloat = 90
+        static let timerAgentWidth: CGFloat = 78
+        /// Fits a tab for each page beside the camera.
+        static let panelWing: CGFloat = 126
         static let panelMinWidth: CGFloat = 432
         static let panelBody: CGFloat = 114
         static let statusBody: CGFloat = 184
