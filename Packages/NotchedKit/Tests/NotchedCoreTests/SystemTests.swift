@@ -23,10 +23,12 @@ private func battery(_ charge: Double, _ source: Battery.Source = .battery) -> B
 
 /// One efficiency and one performance core that have been busy for these many ticks out of `ticks`.
 private func reading(ticks: UInt32, efficiency: UInt32 = 0, performance: UInt32 = 0, watts: Double? = 8,
-                     received: UInt32 = 0, sent: UInt32 = 0, details: SystemDetails? = nil) -> SystemReading {
+                     received: UInt32 = 0, sent: UInt32 = 0, details: SystemDetails? = nil,
+                     battery: Battery? = nil) -> SystemReading {
     SystemReading(cores: [CoreTicks(kind: "Efficiency", busy: efficiency, idle: ticks - efficiency),
                           CoreTicks(kind: "Performance", busy: performance, idle: ticks - performance)],
-                  memory: memory(), watts: watts, traffic: ["en0": Traffic(received: received, sent: sent)], details: details)
+                  memory: memory(), watts: watts, traffic: ["en0": Traffic(received: received, sent: sent)],
+                  battery: battery, details: details)
 }
 
 private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
@@ -109,6 +111,25 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
         #expect(idle.chartTop(of: .power) == 10 && idle.chartTop(of: .network) == 100_000 && idle.chartTop(of: .cpu) == 1)
         #expect(state((0, reading(ticks: 1, watts: 60)), (5, reading(ticks: 2, watts: 9))).system.chartTop(of: .power) == 60)
     }
+
+    @Test func withoutAWattSensorPowerChartsTheBatteryCharge() {
+        let s = state((0, reading(ticks: 1, watts: nil, battery: battery(0.7))),
+                      (5, reading(ticks: 2, watts: nil, battery: battery(0.65))))
+        #expect(s.system.powerUsesWatts == false)
+        #expect(s.system.battery?.charge == 0.65)
+        #expect(Array(s.system.history(of: .power).slots.suffix(1)) == [0.65])
+        #expect(s.system.chartTop(of: .power) == 1)
+        #expect(s.system.quantity(0.65, for: .power).text == "65%")
+    }
+
+    @Test func wattsAndChargeKeepSeparateHistories() {
+        var s = state((0, reading(ticks: 1, watts: 8, battery: battery(0.7))),
+                      (5, reading(ticks: 2, watts: nil, battery: battery(0.65))))
+        #expect(s.system.powerUsesWatts == false && Array(s.system.history(of: .power).slots.suffix(1)) == [0.65])
+        s.reduce(.system(reading(ticks: 3, watts: 9, battery: battery(0.64))), at: secs(10))
+        #expect(s.system.powerUsesWatts && Array(s.system.history(of: .power).slots.suffix(1)) == [9])
+        #expect(s.system.quantity(9, for: .power).text == "9.0 W")
+    }
 }
 
 @Suite struct SystemProjections {
@@ -117,7 +138,7 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
         #expect(s.system.metrics == [.cpu, .memory, .storage, .network])
         s.reduce(.showMetric(.power), at: t0)
         #expect(s.system.metric == .cpu)
-        s.reduce(.system(reading(ticks: 2, watts: nil, details: SystemDetails(battery: battery(0.6)))), at: secs(1))
+        s.reduce(.system(reading(ticks: 2, watts: nil, battery: battery(0.6))), at: secs(1))
         s.reduce(.showMetric(.power), at: t0)
         #expect(s.system.metric == .power && s.system.metrics == StatusMetric.allCases)
         s.reduce(.system(reading(ticks: 3, watts: nil, details: SystemDetails())), at: secs(2))
@@ -134,8 +155,9 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
     }
 
     @Test func onlyWhatNeedsActingOnAsksForAttention() {
-        func asks(_ details: SystemDetails = SystemDetails(), _ pressure: MemoryUse.Pressure = .normal) -> [StatusMetric] {
-            var r = reading(ticks: 1, details: details)
+        func asks(_ details: SystemDetails = SystemDetails(), _ pressure: MemoryUse.Pressure = .normal,
+                  power: Battery? = nil) -> [StatusMetric] {
+            var r = reading(ticks: 1, details: details, battery: power)
             r.memory = memory(used: 12, pressure)
             let s = state((0, r)).system
             return StatusMetric.allCases.filter(s.needsAttention)
@@ -143,8 +165,8 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
         #expect(asks() == [])
         #expect(asks(SystemDetails(heat: .warm)) == [] && asks(SystemDetails(heat: .hot)) == [.cpu])
         #expect(asks(SystemDetails(), .high) == [] && asks(SystemDetails(), .critical) == [.memory])
-        #expect(asks(SystemDetails(battery: battery(0.1))) == [.power])
-        #expect(asks(SystemDetails(battery: battery(0.1, .adapter(watts: nil)))) == [])
+        #expect(asks(power: battery(0.1)) == [.power])
+        #expect(asks(power: battery(0.1, .adapter(watts: nil))) == [])
         #expect(asks(SystemDetails(disk: DiskUse(total: 1_000, available: 40))) == [.storage])
         #expect(asks(SystemDetails(disk: DiskUse(total: 1_000, available: 60))) == [])
     }
@@ -194,5 +216,6 @@ private func state(_ readings: (at: Double, SystemReading)...) -> NotchState {
 
     @Test func durations() {
         #expect(Quantity.duration(minutes: 45) == "45m" && Quantity.duration(minutes: 139) == "2h 19m")
+        #expect(Quantity.duration(minutes: 60) == "1h" && Quantity.duration(minutes: 120) == "2h")
     }
 }

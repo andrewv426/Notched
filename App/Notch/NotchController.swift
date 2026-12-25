@@ -109,6 +109,7 @@ final class NotchController {
     func stop() {
         usageSampler?.stop()
         mediaSource?.stop()
+        sampler?.stop()
     }
 
     /// The single entry point for change. Reads the clock once per event, and assigns only on a

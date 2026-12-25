@@ -16,9 +16,12 @@ actor SystemReader {
     /// Finding the space macOS could free takes some 50 ms and changes slowly.
     private static let diskInterval: Duration = .seconds(30)
 
+    deinit { mach_port_deallocate(mach_task_self_, host) }
+
     func read(detailed: Bool) -> SystemReading {
-        SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), traffic: Self.traffic(),
-                      details: detailed ? details() : nil)
+        let battery = Self.battery()
+        return SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), traffic: Self.traffic(),
+                             battery: battery, details: detailed ? details() : nil)
     }
 
     // MARK: Processor
@@ -32,19 +35,19 @@ actor SystemReader {
         vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(Int(size) * MemoryLayout<integer_t>.stride))
         return (0..<Int(count)).map { core in
             func ticks(_ state: Int32) -> UInt32 { UInt32(bitPattern: states[core * Int(CPU_STATE_MAX) + Int(state)]) }
-            return CoreTicks(kind: core < coreKinds.count ? coreKinds[core] : "",
+            return CoreTicks(kind: coreKinds[core] ?? "",
                              busy: ticks(CPU_STATE_USER) &+ ticks(CPU_STATE_SYSTEM) &+ ticks(CPU_STATE_NICE),
                              idle: ticks(CPU_STATE_IDLE))
         }
     }
 
     /// By logical core, from the device tree. Empty where macOS does not say, such as in a VM.
-    private static func readCoreKinds() -> [String] {
+    private static func readCoreKinds() -> [Int: String] {
         let cpus = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/cpus")
-        guard cpus != 0 else { return [] }
+        guard cpus != 0 else { return [:] }
         defer { IOObjectRelease(cpus) }
         var children: io_iterator_t = 0
-        guard IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &children) == KERN_SUCCESS else { return [] }
+        guard IORegistryEntryGetChildIterator(cpus, "IODeviceTree", &children) == KERN_SUCCESS else { return [:] }
         var kinds: [Int: String] = [:]
         forEach(in: children) { cpu in
             guard let id = property("logical-cpu-id", of: cpu) as? Int,
@@ -55,7 +58,7 @@ actor SystemReader {
             case let other: kinds[id] = "\(other) cores"
             }
         }
-        return kinds.sorted { $0.key < $1.key }.map(\.value)
+        return kinds
     }
 
     private func gpu() -> Double? {
@@ -81,7 +84,7 @@ actor SystemReader {
               let swap = Self.sysctl("vm.swapusage", xsw_usage()) else { return nil }
         let page = Double(getpagesize())
         return MemoryUse(total: Double(ProcessInfo.processInfo.physicalMemory),
-                         app: (Double(pages.internal_page_count) - Double(pages.purgeable_count)) * page,
+                         app: max(Double(pages.internal_page_count) - Double(pages.purgeable_count), 0) * page,
                          wired: Double(pages.wire_count) * page, compressed: Double(pages.compressor_page_count) * page,
                          swap: Double(swap.xsu_used), pressure: MemoryUse.Pressure(rawValue: Int(pressure)) ?? .normal)
     }
@@ -113,7 +116,7 @@ actor SystemReader {
 
     private func details() -> SystemDetails {
         let heat = SystemDetails.Heat(rawValue: ProcessInfo.processInfo.thermalState.rawValue) ?? .normal
-        return SystemDetails(gpu: gpu(), heat: heat, battery: Self.battery(), disk: disk())
+        return SystemDetails(gpu: gpu(), heat: heat, disk: disk())
     }
 
     /// Nil when it was read moments ago.
@@ -128,8 +131,8 @@ actor SystemReader {
     }
 
     private static func battery() -> Battery? {
-        let snapshot = IOPSCopyPowerSourcesInfo().takeRetainedValue()
-        let sources = IOPSCopyPowerSourcesList(snapshot).takeRetainedValue() as [CFTypeRef]
+        guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+              let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef] else { return nil }
         let all = sources.compactMap { IOPSGetPowerSourceDescription(snapshot, $0)?.takeUnretainedValue() as? [String: Any] }
         // the list also has any UPS on a USB port
         guard let source = all.first(where: { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }),
