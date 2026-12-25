@@ -132,7 +132,7 @@ final class NotchController {
         media?.reflect(state.media.request)
         link?.reflect(state.saving.request)
 
-        // The shape changed under a cursor that may not have moved: A deadline can shrink it out
+        // The shape changed under a cursor that may not have moved: a deadline can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.
         if options.followsRealInput, let old, old.activeRect != state.activeRect {
             send(.pointerMoved(NSEvent.mouseLocation, dragging: NSEvent.pressedMouseButtons != 0))
@@ -143,14 +143,16 @@ final class NotchController {
         // Global monitors see events routed to other apps (our panel ignoring the mouse, or the
         // pointer elsewhere); local monitors see events routed to us. Both report
         // `NSEvent.mouseLocation`, so the domain sees one stream. No Accessibility permission needed.
-        let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
+        let drags: NSEvent.EventTypeMask = [.leftMouseDragged, .rightMouseDragged]
+        // a button let go outside the shape ends the drag that held it open, with no move after it
+        let moves: NSEvent.EventTypeMask = drags.union([.mouseMoved, .leftMouseUp, .rightMouseUp])
         let downs: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown]
         let handle: @MainActor (NSEvent) -> Void = { [weak self] event in
             let location = NSEvent.mouseLocation
             if event.type == .leftMouseDown || event.type == .rightMouseDown {
                 self?.send(.pointerDown(location))
             } else {
-                self?.send(.pointerMoved(location, dragging: event.type != .mouseMoved))
+                self?.send(.pointerMoved(location, dragging: drags.contains(.init(type: event.type))))
             }
         }
         if let global = NSEvent.addGlobalMonitorForEvents(matching: moves.union(downs), handler: { event in

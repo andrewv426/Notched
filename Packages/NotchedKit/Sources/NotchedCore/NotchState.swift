@@ -1,7 +1,7 @@
 import CoreGraphics
 
-/// Everything that can happen to the app, from any source: views, mouse monitors, the panel's key
-/// status, screen changes, the alarm. The only way to change `NotchState`.
+/// Everything that can happen to the app, from any source: views, mouse monitors, screen
+/// changes, the alarm. The only way to change `NotchState`.
 public enum NotchEvent: Equatable, Sendable {
     /// Pointer position in global AppKit coordinates (`NSEvent.mouseLocation`). `dragging` is true
     /// while a mouse button is held, so dragging a window past the notch does not open it.

@@ -72,7 +72,7 @@ flowchart LR
 
 **One meter, one accent.** The look is white on black, in `Palette`. The one accent marks two things: the point a run has reached, and what waits for the user. Anything measured is a row of notches (`Notches`) or, in the closed notch, the same notches around a dial (`Dial`), which is also the app icon. `Ruler` in the package decides what a notch stands for, so the scale is tested headless. Icons are drawn by `Glyph` on one grid with one pen. The dial redraws when a notch lights, not on every frame. Moving parts stop when Reduce Motion is on.
 
-**Interface depth.** The shell sees `NotchState` (four read-only parts and five projections), `NotchEvent` and `reduce`. Hidden behind that: the transition table, settle-first ordering, which phase follows which, the grace period, the edit lock, minute entry, rounding, layout sizes and the notch-rect math.
+**Interface depth.** The shell sees `NotchState` (its read-only parts and projections), `NotchEvent` and `reduce`. Hidden behind that: the transition table, settle-first ordering, which phase follows which, the grace period, rounding, layout sizes and the notch-rect math.
 
 **Agents are a level, not a stream.** A hook runs `notched-agent <agent>`, which reads that agent's payload into one agent-neutral `HookEvent` (`HookInput.parse`: Claude Code and Codex share snake_case keys, Cursor names the folder in `workspace_roots`, Antigravity uses camelCase and `toolCall.name`), maps it to the session's next record (`HookMapping`, pure and table-tested) and renames one file per session into the inbox. The app re-reads the whole directory on each change, on each agent process exit and on wake, checks each recorded pid and its start time against the process table, and sends the snapshot as one `.agents` event. A session missing from the snapshot is gone. `AgentBoard` keeps the snapshot and a mark per session: seen, or cleared. A mark belongs to one status, identified by the wall-clock time it began, so a new status needs attention again. Opening the notch or the Agents page marks nothing. Only the user does: a row's ×, Clear on the Completed group, or clicking the row clears a finished turn and marks a needs-input status seen, which keeps it listed but off the wings. A session whose process exited or that ended leaves whatever its status, and its file is collected; a session with no pid leaves after six hours of silence. Nothing else expires. Turns that finished before Notched launched count as cleared.
 
@@ -105,16 +105,15 @@ Three candidates were designed in parallel (Claude Opus 5.5, GPT-6.2 Sol, Gemini
 
 ## Tradeoffs accepted
 
-- We accept one `@Observable` property holding the whole state, which re-renders the root view on any change, in exchange for one owner and a trivial `next != state` check. Changes happen on crossings and keystrokes, not every frame.
+- We accept one `@Observable` property holding the whole state, which re-renders the root view on any change, in exchange for one owner and a trivial `next != state` check. Changes happen on crossings and dial steps, not every frame.
 - We accept a transparent panel permanently over about 410×180 pt at the top of the screen, click-through whenever the pointer is off the shape, in exchange for animation that never fights a window resize.
 - We accept that the glance wings cover menu-bar space beside the notch while a timer runs.
 - We accept that sleep does not pause the timer; if it ends during sleep, it rings on wake.
-- We accept digit entry instead of a text field, in exchange for no parse-error state.
 
 ## Alternatives considered
 
 - **Resize the panel per layout.** Hides less: the window frame and the SwiftUI shape become two animations that must stay in step, and hover still needs the global monitor while closed.
-- **An observable object per concern** (a timer model with its own `Timer`, a hover controller with delayed tasks). The cross-cutting rules (opening silences the alert, editing blocks collapse, pause after the deadline) would live in callbacks between objects, and nothing could be tested without a window.
+- **An observable object per concern** (a timer model with its own `Timer`, a hover controller with delayed tasks). The cross-cutting rules (opening silences the alert, a drag holds the panel open, pause after the deadline) would live in callbacks between objects, and nothing could be tested without a window.
 - **A reducer that returns effects.** Every effect becomes edge-triggered, so duplicates and losses need bookkeeping. Projecting level-triggered state gives idempotence for free.
 
 ## Open questions and risks

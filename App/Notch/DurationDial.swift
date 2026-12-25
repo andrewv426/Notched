@@ -8,7 +8,7 @@ struct DurationDial: View {
     let range: ClosedRange<Int>
     let set: (Int) -> Void
 
-    static let height: CGFloat = 26
+    static let height: CGFloat = 30
     /// The distance between two minutes.
     static let pitch: CGFloat = 7
 
@@ -26,11 +26,13 @@ struct DurationDial: View {
                                startPoint: .leading, endPoint: .trailing)
             }
             .overlay(DialInput(moved: move, ended: { position = nil }))
+            // set from elsewhere, such as a preset
+            .onChange(of: minutes) { if let position, Int(position.rounded()) != minutes { self.position = nil } }
             .frame(height: Self.height)
             .help("Drag or scroll to set the length")
             .accessibilityElement()
             .accessibilityLabel("Length")
-            .accessibilityValue("\(minutes) minutes")
+            .accessibilityValue("\(minutes) minute\(minutes == 1 ? "" : "s")")
             .accessibilityAdjustableAction { set(minutes + ($0 == .increment ? 1 : -1)) }
     }
 
@@ -64,7 +66,7 @@ private struct Tape: View, Animatable {
                              with: .color(major ? Palette.secondary : Palette.unlit))
                 if major {
                     context.draw(Text("\(minute)").font(.label(9).monospacedDigit()).foregroundStyle(Palette.tertiary),
-                                 at: CGPoint(x: x, y: DurationDial.height - 5))
+                                 at: CGPoint(x: x, y: DurationDial.height - 6))
                 }
             }
             context.fill(Path(roundedRect: CGRect(x: middle - 1.5, y: 0, width: 3, height: 15), cornerRadius: 1.5),

@@ -208,7 +208,7 @@ enum SelfTest {
         _ = snapshot("06-alert")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.ringing == nil, "clicking opens the finished timer and stops the pulse")
-        check(state.startable == state.duration(of: .rest), "Start would run the 10-minute break")
+        check(state.startable.seconds == 10 * 60, "Start would run the 10-minute break")
         await pause(0.8)
         _ = snapshot("07-done-open")
         controller.send(.pointerDown(farAway))

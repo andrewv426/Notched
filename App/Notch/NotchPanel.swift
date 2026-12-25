@@ -18,7 +18,6 @@ final class NotchPanel: NSPanel {
         isRestorable = false
         acceptsMouseMovedEvents = true
         ignoresMouseEvents = true
-        becomesKeyOnlyIfNeeded = false
         let host = ClickThroughHostingView(rootView: content)
         // SwiftUI must never resize the window: the canvas is fixed.
         host.sizingOptions = []

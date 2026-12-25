@@ -171,6 +171,7 @@ private struct PhasePicker: View {
                     }
                     .buttonStyle(Touch(hoverScale: 1.06))
                     .help("\(minutes) minutes")
+                    .accessibilityLabel("\(minutes) minutes")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
