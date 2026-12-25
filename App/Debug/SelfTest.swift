@@ -323,6 +323,49 @@ enum SelfTest {
         check(state.layout == .peek && state.agents.tone == .permission,
               "once dismissed, needs-input gives the wings back to the busy agents, tinted")
 
+        // Subagents, written the way the helper writes them, under busy-1.
+        func subagent(_ session: String, _ status: AgentStatus, name: String, detail: String? = nil) {
+            let now = Date().timeIntervalSince1970
+            let r = AgentRecord(tool: .claude, session: session, cwd: output.path, status: status, toolName: "Bash",
+                                since: now, updated: now, ended: false, pid: me.pid, pidStart: me.start,
+                                host: "com.apple.Terminal", toolDetail: detail, parent: "busy-1", name: name)
+            do {
+                try JSONEncoder().encode(r).write(to: inbox.directory.appendingPathComponent("claude-\(session).json"),
+                                                  options: .atomic)
+            } catch { check(false, "write \(session): \(error.localizedDescription)") }
+        }
+        func parentEntry() -> AgentEntry? {
+            state.agents.groups.flatMap(\.entries).first { $0.id.session == "busy-1" }
+        }
+        subagent("sub-tests", .working, name: "Run the tests", detail: "swift test")
+        subagent("sub-search", .done, name: "Explore")
+        check(await waitFor { parentEntry()?.subagents.count == 2 }, "subagents fold under their session")
+        check(state.agents.visible.count == 3 && parentEntry()?.shown.isEmpty == true,
+              "they are not sessions of their own, and start folded away")
+        controller.send(.pointerDown(onNotch))
+        let foldedHeight = state.activeRect.height
+        await pause(0.8)
+        _ = snapshot("10b-subagents-folded")
+        controller.send(.agentSubagentsToggled(AgentSessionID(tool: .claude, session: "busy-1")))
+        check(state.surface.isOpen && parentEntry()?.shown.count == 2 && state.activeRect.height > foldedHeight,
+              "the disclosure unfolds them and the panel grows, with the notch still open")
+        await pause(0.8)
+        _ = snapshot("10c-subagents-unfolded")
+        controller.send(.agentSubagentsToggled(AgentSessionID(tool: .claude, session: "busy-1")))
+        subagent("sub-tests", .permission, name: "Run the tests", detail: "rm -rf .build")
+        check(await waitFor { parentEntry()?.shown.map(\.id.session) == ["sub-tests"] },
+              "a subagent that asks shows while folded")
+        check(state.agents.attention.map(\.id.session) == ["sub-tests"], "and it takes the attention")
+        await pause(0.8)
+        if let pixels = snapshot("10d-subagent-asking") {
+            check(pixels.share(of: accent, tolerance: 40) > 0.0003, "the asking subagent carries the accent")
+        }
+        controller.send(.pointerDown(farAway))
+        for name in ["sub-tests", "sub-search"] {
+            try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))
+        }
+        check(await waitFor { parentEntry()?.subagents.isEmpty == true }, "subagents whose files are gone leave")
+
         record("busy-1", .done, project: "flotion", tool: nil)
         check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },
               "a finished turn takes the wings until it is cleared")
@@ -402,6 +445,10 @@ enum SelfTest {
         check(agy?.status == 0 && agy?.stdout == Data("{}".utf8), "for Antigravity the helper replies {}")
         check(await waitFor { visible("helper-agy")?.status == .working && visible("helper-agy")?.toolName == "run_command" },
               "an Antigravity tool call, named on the command line, lists the session as working")
+        _ = hook(#"{"session_id":"helper-e2e","hook_event_name":"SubagentStart","agent_id":"helper-sub","agent_type":"Explore"}"#)
+        check(await waitFor {
+            state.agents.groups.flatMap(\.entries).first { $0.id.session == "helper-e2e" }?.subagents.map(\.name) == ["Explore"]
+        }, "the helper's SubagentStart lists a subagent under its session")
         var timings: [Double] = []
         for _ in 0..<30 {
             if let run = hook(#"{"session_id":"helper-perf","hook_event_name":"PostToolUse","tool_name":"Read"}"#) {

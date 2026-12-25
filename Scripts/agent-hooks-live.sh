@@ -1,7 +1,7 @@
 #!/bin/bash
-# Runs one short real turn in each installed agent (claude, codex, agy, cursor-agent) with the hooks
+# Runs one short real turn, with one subagent, in each installed agent (claude, codex, agy, cursor-agent) with the hooks
 # that Scripts/agent-hooks.sh would install, pointed at the built helper and a temporary inbox, and
-# checks the record each agent's hooks leave behind. It spends a few model tokens per agent.
+# checks the records each agent's hooks leave behind. It spends a few model tokens per agent.
 #
 # It never touches the user's hook files or trust settings: Claude Code gets the hooks through
 # --settings, Codex through a temporary CODEX_HOME that links to the existing login, and Antigravity
@@ -16,7 +16,7 @@ HELPER=${1:-$PWD/.build/xcode/Build/Products/Debug/Notched.app/Contents/Helpers/
 [[ -x $HELPER ]] || { echo "no helper at $HELPER; run Scripts/verify.sh first" >&2; exit 1; }
 T=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$T"' EXIT
-PROMPT="Run the shell command: echo hi . Then reply with the single word OK."
+PROMPT="Use one subagent to run the shell command: echo hi . Wait for it to finish, then reply with the single word OK."
 passed=0 failed=0 skipped=0
 ok() { echo "ok   $1"; passed=$((passed + 1)); }
 bad() { echo "FAIL $1"; failed=$((failed + 1)); }
@@ -34,16 +34,21 @@ project() { # agent
   local p="$T/$1/project"; mkdir -p "$p" "$T/$1/inbox"; git -C "$p" init -q; echo "$p"
 }
 
-# The one record the agent left, checked for agent, status and folder.
+# The session's record, checked for agent, status and folder, and its subagents' records.
 check() { # agent project label
-  local inbox="$T/$1/inbox" files
-  files=$(ls "$inbox"/"$1"-*.json 2>/dev/null)
-  if [[ $(echo "$files" | grep -c .) -ne 1 ]]; then bad "$3: expected one $1 record, found: $(ls "$inbox")"; return; fi
-  local status cwd tool
-  status=$(jq -r .status "$files"); cwd=$(jq -r .cwd "$files"); tool=$(jq -r .tool "$files")
+  local inbox="$T/$1/inbox" sessions subagents
+  sessions=$(jq -r 'select(.parent == null) | input_filename' "$inbox"/"$1"-*.json 2>/dev/null)
+  if [[ $(echo "$sessions" | grep -c .) -ne 1 ]]; then bad "$3: expected one $1 session, found: $(ls "$inbox")"; return; fi
+  local status cwd tool id
+  status=$(jq -r .status "$sessions"); cwd=$(jq -r .cwd "$sessions"); tool=$(jq -r .tool "$sessions")
+  id=$(jq -r .session "$sessions")
   [[ $tool == "$1" && $status == done && $cwd == "$2" ]] \
-    && ok "$3: the turn ends as done, for $(basename "$cwd"), pid $(jq -r .pid "$files")" \
+    && ok "$3: the turn ends as done, for $(basename "$cwd"), pid $(jq -r .pid "$sessions")" \
     || bad "$3: got tool=$tool status=$status cwd=$cwd"
+  subagents=$(jq -r --arg id "$id" 'select(.parent == $id) | .status' "$inbox"/"$1"-*.json)
+  [[ -n $subagents && -z $(echo "$subagents" | grep -v '^done$') ]] \
+    && ok "$3: its subagent is filed under the session, and ends as done" \
+    || bad "$3: expected finished subagents of $id, got: ${subagents:-none}"
 }
 
 if command -v claude >/dev/null; then
@@ -51,7 +56,7 @@ if command -v claude >/dev/null; then
   hooks_for claude "$T/claude/inbox" >"$T/claude/settings.json"
   (cd "$p" && env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u CLAUDE_CODE_SESSION_ID -u CLAUDE_CODE_CHILD_SESSION \
      -u CLAUDE_CODE_MESSAGING_SOCKET -u CLAUDE_CODE_MESSAGING_TOKEN \
-     timeout 180 claude -p "$PROMPT" --settings "$T/claude/settings.json" --model haiku --allowedTools "Bash(echo:*)" \
+     timeout 180 claude -p "$PROMPT" --settings "$T/claude/settings.json" --model haiku --allowedTools "Bash(echo:*)" Agent \
      </dev/null >"$T/claude/out" 2>&1) || bad "claude exited non-zero: $(tail -c 300 "$T/claude/out")"
   check claude "$p" "Claude Code"
 else skip "Claude Code: claude is not installed"; fi

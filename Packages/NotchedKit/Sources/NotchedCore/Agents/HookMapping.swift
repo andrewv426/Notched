@@ -8,15 +8,28 @@ public struct HookInput: Equatable, Sendable {
     public let cwd: String?
     public let promptPreview: String?
     public let toolDetail: String?
-    /// A subagent sent the event (Claude Code's `agent_id`).
-    public let fromSubagent: Bool
+    /// The subagent the event is about. `sessionID` is then the session that started it.
+    public let subagent: Subagent?
+    /// A subagent this session's own event names (Claude Code's `Agent` tool result).
+    public let launched: Subagent?
 
-    public init(sessionID: String, event: HookEvent, cwd: String? = nil, fromSubagent: Bool = false,
-                promptPreview: String? = nil, toolDetail: String? = nil) {
+    public struct Subagent: Equatable, Sendable {
+        public let id: String
+        public let name: String?
+
+        public init(id: String, name: String? = nil) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public init(sessionID: String, event: HookEvent, cwd: String? = nil, subagent: Subagent? = nil,
+                launched: Subagent? = nil, promptPreview: String? = nil, toolDetail: String? = nil) {
         self.sessionID = sessionID
         self.event = event
         self.cwd = cwd
-        self.fromSubagent = fromSubagent
+        self.subagent = subagent
+        self.launched = launched
         self.promptPreview = promptPreview
         self.toolDetail = toolDetail
     }
@@ -55,6 +68,10 @@ extension HookInput {
     ///   Antigravity  conversationId hookEventName  cwd ²             toolCall.name
     ///
     /// ¹ Or `conversation_id`. ² Or `workspacePaths₀`.
+    ///
+    /// Subagents. Claude Code and Codex send theirs under the parent's `session_id` with an `agent_id`.
+    /// Antigravity gives each its own `conversationId` and names the parent in `rootConversationId`.
+    /// Cursor's `subagentStart` and `subagentStop` carry `parent_conversation_id` and `subagent_id`.
     public static func parse(_ data: Data, tool: AgentTool, event fallback: String? = nil) -> HookInput? {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         func text(_ key: String) -> String? { (json[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
@@ -70,7 +87,7 @@ extension HookInput {
         case .antigravity:
             (session, name, cwd) = (text("conversationId"), text("hookEventName"), text("cwd") ?? first("workspacePaths"))
         }
-        guard let session, let name = name ?? fallback else { return nil }
+        guard var session, let name = name ?? fallback else { return nil }
 
         let toolCall = json["toolCall"] as? [String: Any]
         let toolName = tool == .antigravity ? toolCall?["name"] as? String : text("tool_name")
@@ -81,9 +98,36 @@ extension HookInput {
         case .antigravity: antigravity(name, tool: toolName, termination: text("terminationReason"))
         }
         guard let event else { return nil }
+
+        var subagent: Subagent?, launched: Subagent?
+        switch tool {
+        case .claude, .codex:
+            subagent = text("agent_id").map { id in
+                Subagent(id: id, name: text("agent_type").flatMap { $0 == "default" ? nil : preview($0) })
+            }
+            let response = json["tool_response"] as? [String: Any]
+            if let id = response?["agentId"] as? String, let title = (response?["description"] as? String).flatMap(preview) {
+                launched = Subagent(id: id, name: title)
+            }
+        case .cursor:
+            if name == "subagentStart" || name == "subagentStop" {
+                subagent = text("subagent_id").map {
+                    Subagent(id: $0, name: (text("task") ?? text("subagent_type")).flatMap(preview))
+                }
+                session = text("parent_conversation_id") ?? session
+            }
+        case .antigravity:
+            if let root = text("rootConversationId"), root != session {
+                subagent = Subagent(id: session)
+                session = root
+            }
+        }
+        // A start or stop that names no subagent says nothing about the session itself.
+        if subagent == nil, name.lowercased().hasPrefix("subagent") { return nil }
+
         let prompt = event == .prompt ? text(tool == .antigravity ? "lastUserInput" : "prompt") : nil
         let args = (tool == .antigravity ? toolCall?["args"] : json["tool_input"]) as? [String: Any]
-        return HookInput(sessionID: session, event: event, cwd: cwd, fromSubagent: text("agent_id") != nil,
+        return HookInput(sessionID: session, event: event, cwd: cwd, subagent: subagent, launched: launched,
                          promptPreview: prompt.flatMap(preview), toolDetail: event.toolName.flatMap { detail($0, args) })
     }
 
@@ -115,7 +159,7 @@ extension HookInput {
 
     private static func claude(_ name: String, tool: String?, notification: String?) -> HookEvent? {
         switch name {
-        case "UserPromptSubmit": .prompt
+        case "UserPromptSubmit", "SubagentStart": .prompt
         case "PreToolUse": ["AskUserQuestion", "ExitPlanMode"].contains(tool) ? .question(tool) : .toolStarted(tool)
         case "PermissionRequest": .permission(tool)
         case "Notification":
@@ -125,7 +169,7 @@ extension HookInput {
             default: nil
             }
         case "PostToolUse", "PostToolUseFailure", "PermissionDenied": .toolFinished(tool)
-        case "Stop": .finished
+        case "Stop", "SubagentStop": .finished
         case "StopFailure": .failed
         case "SessionEnd": .ended
         default: nil
@@ -136,11 +180,11 @@ extension HookInput {
     /// "working" until Codex closes it.
     private static func codex(_ name: String, tool: String?) -> HookEvent? {
         switch name {
-        case "UserPromptSubmit": .prompt
+        case "UserPromptSubmit", "SubagentStart": .prompt
         case "PreToolUse": .toolStarted(tool)
         case "PermissionRequest": .permission(tool)
         case "PostToolUse": .toolFinished(tool)
-        case "Stop", "Interrupt": .finished
+        case "Stop", "Interrupt", "SubagentStop": .finished
         case "SessionEnd": .ended
         default: nil
         }
@@ -150,10 +194,10 @@ extension HookInput {
     /// "working".
     private static func cursor(_ name: String, tool: String?, status: String?) -> HookEvent? {
         switch name {
-        case "beforeSubmitPrompt": .prompt
+        case "beforeSubmitPrompt", "subagentStart": .prompt
         case "preToolUse": .toolStarted(tool)
         case "postToolUse", "postToolUseFailure": .toolFinished(tool)
-        case "stop": status == "error" ? .failed : .finished
+        case "stop", "subagentStop": status == "error" ? .failed : .finished
         case "sessionEnd": .ended
         default: nil
         }
@@ -209,13 +253,57 @@ public enum HookMapping {
     static func change(for input: HookInput, previous: AgentRecord?) -> Change? {
         switch input.event {
         case .prompt: .status(.working)
-        case .toolStarted, .toolFinished: input.fromSubagent && previous?.status.isFinished == true ? nil : .status(.working)
+        case .toolStarted, .toolFinished: input.subagent != nil && previous?.status.isFinished == true ? nil : .status(.working)
         case .question: .status(.question)
         case .permission: .status(.permission)
         case .finished: .status(.done)
         case .failed: .status(.failed)
         case .ended: .end
         }
+    }
+
+    /// Every record one hook event rewrites. `previous` reads a session's current record.
+    ///
+    /// A subagent has its own record, so parallel subagents never rewrite each other's file. It is born
+    /// from its start event (`.prompt`), so a hooks file without the start event never leaves one stuck
+    /// as working: until then its tools and permissions count for the parent.
+    public static func writes(_ input: HookInput, context: HookContext, wallNow: Double,
+                              previous: (String) -> AgentRecord?) -> [AgentRecord] {
+        func parent() -> AgentRecord? {
+            next(input, previous: previous(input.sessionID), context: context, wallNow: wallNow)
+        }
+        guard let subagent = input.subagent else {
+            var records = [parent()]
+            if let launched = input.launched, var child = previous(launched.id), child.parent == input.sessionID {
+                child.name = launched.name
+                records.append(child)
+            }
+            return records.compactMap { $0 }
+        }
+        let child = previous(subagent.id)
+        let usesTool: Bool = switch input.event {
+        case .toolStarted, .toolFinished: true
+        default: false
+        }
+        guard child != nil || input.event == .prompt else {
+            switch input.event {
+            case .toolStarted, .toolFinished, .question, .permission:
+                return context.tool == .antigravity ? [] : [parent()].compactMap { $0 }
+            case .prompt, .finished, .failed, .ended: return []
+            }
+        }
+        let own = HookInput(sessionID: subagent.id, event: input.event, cwd: input.cwd, subagent: subagent,
+                            promptPreview: input.promptPreview, toolDetail: input.toolDetail)
+        var record = next(own, previous: child, context: context, wallNow: wallNow)
+        record?.parent = input.sessionID
+        record?.name = child?.name ?? subagent.name
+        // A subagent running a tool also shows its parent at work, as it did before subagents had records.
+        // Not while the parent asks something itself: only its own next event answers that. A permission
+        // without a detail is the second notice of this subagent's own prompt, which is now over.
+        // An Antigravity subagent is a conversation of its own and never wrote its parent's.
+        let asks = previous(input.sessionID).map { $0.status == .question || ($0.status == .permission && $0.toolDetail != nil) }
+        let updatesParent = usesTool && context.tool != .antigravity && asks == false
+        return [record, updatesParent ? parent() : nil].compactMap { $0 }
     }
 
     /// The record to write, or nil to write nothing. `since` is kept while the status repeats, so a
@@ -240,7 +328,8 @@ public enum HookMapping {
                 updated: wallNow, ended: false,
                 pid: context.pid, pidStart: context.pidStart, host: context.host ?? previous?.host,
                 promptPreview: input.event == .prompt ? input.promptPreview : previous?.promptPreview,
-                toolDetail: input.toolDetail ?? (sameTool ? previous?.toolDetail : nil))
+                toolDetail: input.toolDetail ?? (sameTool ? previous?.toolDetail : nil),
+                parent: previous?.parent, name: previous?.name)
         }
     }
 }

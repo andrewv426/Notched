@@ -137,6 +137,8 @@ public struct NotchGeometry: Equatable, Sendable {
 /// out with it, so the two agree.
 public enum AgentListMetrics {
     public static let row: CGFloat = 42
+    /// A subagent's row, under its session's.
+    public static let subagent: CGFloat = 30
     public static let header: CGFloat = 24
     public static let groupGap: CGFloat = 8
     public static let top: CGFloat = 4
@@ -146,7 +148,8 @@ public enum AgentListMetrics {
 
     static func body(for groups: [AgentGroup]) -> CGFloat {
         let rows = groups.reduce(0) { $0 + $1.sessions.count }
-        let height = top + bottom + CGFloat(groups.count) * header + CGFloat(rows) * row
+        let subagents = groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.shown.count } }
+        let height = top + bottom + CGFloat(groups.count) * header + CGFloat(rows) * row + CGFloat(subagents) * subagent
             + CGFloat(max(groups.count - 1, 0)) * groupGap
         return min(height, maxBody)
     }
