@@ -19,12 +19,14 @@
 #   NOTCHED_CODEX_HOOKS         (default $CODEX_HOME/hooks.json, or ~/.codex/hooks.json)
 #   NOTCHED_CURSOR_HOOKS        (default ~/.cursor/hooks.json)
 #   NOTCHED_ANTIGRAVITY_HOOKS   (default ~/.gemini/config/hooks.json)
+#   NOTCHED_T3_ANTIGRAVITY_DIR  (default ~/.t3/userdata/providers/antigravity)
 #   NOTCHED_SUPPORT_DIR         helper's home (default ~/Library/Application Support/Notched)
 #   NOTCHED_APP                 the app to copy the helper from (default /Applications/Notched.app)
 set -euo pipefail
 
 SUPPORT=${NOTCHED_SUPPORT_DIR:-$HOME/Library/Application Support/Notched}
 APP=${NOTCHED_APP:-/Applications/Notched.app}
+T3_ANTIGRAVITY=${NOTCHED_T3_ANTIGRAVITY_DIR:-$HOME/.t3/userdata/providers/antigravity}
 JQ=$(command -v jq || echo /usr/bin/jq)
 AGENTS=(claude codex cursor antigravity)
 
@@ -40,20 +42,46 @@ command_for() { # agent [event]
   esac
 }
 
-file_for() {
+# Every hooks file an agent reads. T3 Code runs `agy acp` with its own `--gemini-dir` per provider
+# instance, so Antigravity hooks go there too whenever a provider folder exists.
+files_for() {
   case $1 in
     claude) echo "${NOTCHED_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}" ;;
     codex) echo "${NOTCHED_CODEX_HOOKS:-${CODEX_HOME:-$HOME/.codex}/hooks.json}" ;;
     cursor) echo "${NOTCHED_CURSOR_HOOKS:-$HOME/.cursor/hooks.json}" ;;
-    antigravity) echo "${NOTCHED_ANTIGRAVITY_HOOKS:-$HOME/.gemini/config/hooks.json}" ;;
+    antigravity)
+      local main="${NOTCHED_ANTIGRAVITY_HOOKS:-$HOME/.gemini/config/hooks.json}"
+      local home; home=$(dirname "$(dirname "$main")")
+      local d found=0
+      if [[ -d $home ]]; then
+        echo "$main"
+        found=1
+      fi
+      for d in "$T3_ANTIGRAVITY"/*/; do
+        if [[ -d $d ]]; then
+          echo "${d%/}/config/hooks.json"
+          found=1
+        fi
+      done
+      if [[ $found -eq 0 ]]; then echo "$main"; fi
+      ;;
   esac
 }
 
-# The folder whose existence means the agent is installed.
-home_for() {
-  local dir; dir=$(dirname "$(file_for "$1")")
-  [[ $1 == antigravity ]] && dir=$(dirname "$dir")
-  echo "$dir"
+# Whether the agent's config folder exists on this Mac.
+has_home() {
+  case $1 in
+    claude|codex|cursor) [[ -d $(dirname "$(files_for "$1")") ]] ;;
+    antigravity)
+      local main="${NOTCHED_ANTIGRAVITY_HOOKS:-$HOME/.gemini/config/hooks.json}"
+      if [[ -d $(dirname "$(dirname "$main")") ]]; then return 0; fi
+      local d
+      for d in "$T3_ANTIGRAVITY"/*/; do
+        if [[ -d $d ]]; then return 0; fi
+      done
+      return 1
+      ;;
+  esac
 }
 
 snippet() {
@@ -164,12 +192,17 @@ if [[ $# -gt 0 ]]; then
   chosen=("$@")
 else
   chosen=()
-  for agent in "${AGENTS[@]}"; do [[ -d $(home_for "$agent") ]] && chosen+=("$agent"); done
+  for agent in "${AGENTS[@]}"; do
+    if has_home "$agent"; then chosen+=("$agent"); fi
+  done
 fi
 
 case $action in
   print)
-    for agent in "${chosen[@]}"; do echo "# $agent: $(file_for "$agent")"; snippet "$agent"; done
+    for agent in "${chosen[@]}"; do
+      while IFS= read -r file; do echo "# $agent: $file"; done < <(files_for "$agent")
+      snippet "$agent"
+    done
     ;;
   install)
     helper="$APP/Contents/Helpers/notched-agent"
@@ -181,9 +214,10 @@ case $action in
     mv "$SUPPORT/bin/.notched-agent.new" "$SUPPORT/bin/notched-agent"
     echo "installed $SUPPORT/bin/notched-agent"
     for agent in "${chosen[@]}"; do
-      file=$(file_for "$agent")
-      current "$file" | "$JQ" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" \
-        "$(strip_filter "$agent") | $(add_filter "$agent")" | write_file "$file"
+      while IFS= read -r file; do
+        current "$file" | "$JQ" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" \
+          "$(strip_filter "$agent") | $(add_filter "$agent")" | write_file "$file"
+      done < <(files_for "$agent")
     done
     if [[ " ${chosen[*]} " == *" codex "* ]]; then
       echo "Codex runs a new hook only after you trust it: start codex, type /hooks, and trust the Notched entries."
@@ -191,13 +225,15 @@ case $action in
     ;;
   uninstall)
     for agent in "${chosen[@]}"; do
-      file=$(file_for "$agent")
-      current "$file" | "$JQ" --arg marker "$MARKER" "$(strip_filter "$agent")" | write_file "$file"
+      while IFS= read -r file; do
+        current "$file" | "$JQ" --arg marker "$MARKER" "$(strip_filter "$agent")" | write_file "$file"
+      done < <(files_for "$agent")
     done
     still_used=0
     for agent in "${AGENTS[@]}"; do
-      file=$(file_for "$agent")
-      [[ -f $file ]] && grep -q "$MARKER" "$file" && still_used=1
+      while IFS= read -r file; do
+        [[ -f $file ]] && grep -q "$MARKER" "$file" && still_used=1
+      done < <(files_for "$agent")
     done
     if [[ $still_used -eq 0 ]]; then
       rm -f "$SUPPORT/bin/notched-agent"

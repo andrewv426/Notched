@@ -11,6 +11,7 @@ export NOTCHED_CLAUDE_SETTINGS="$T/claude/settings.json"
 export NOTCHED_CODEX_HOOKS="$T/codex/hooks.json"
 export NOTCHED_CURSOR_HOOKS="$T/cursor/hooks.json"
 export NOTCHED_ANTIGRAVITY_HOOKS="$T/gemini/config/hooks.json"
+export NOTCHED_T3_ANTIGRAVITY_DIR="$T/t3-antigravity"
 export NOTCHED_SUPPORT_DIR="$T/support"
 export NOTCHED_APP="$T/Notched.app"
 unset CODEX_HOME
@@ -150,6 +151,40 @@ ok "install adds the Antigravity bundle and leaves PreToolUse alone"
 $HOOKS uninstall antigravity >/dev/null
 [[ $(jq . "$A") == "$original" ]] || fail "uninstall restores the Antigravity file exactly"
 ok "Antigravity install is idempotent and uninstall restores the file"
+
+# Antigravity in T3 Code: each provider folder gets its own config/hooks.json too.
+T3A="$NOTCHED_T3_ANTIGRAVITY_DIR/inst-1/config/hooks.json"
+T3B="$NOTCHED_T3_ANTIGRAVITY_DIR/inst-2/config/hooks.json"
+mkdir -p "$(dirname "$T3A")" "$NOTCHED_T3_ANTIGRAVITY_DIR/inst-2"
+cat >"$T3A" <<'JSON'
+{ "local-lint": { "Stop": [{ "type": "command", "command": "/x/lint.sh" }] } }
+JSON
+t3_original=$(jq . "$T3A")
+$HOOKS install antigravity >/dev/null
+[[ $(jq -r 'keys_unsorted | join(",")' "$A") == "quota-guard,notched" \
+   && $(jq -r 'keys_unsorted | join(",")' "$T3A") == "local-lint,notched" \
+   && $(jq -r 'keys_unsorted | join(",")' "$T3B") == "notched" ]] \
+  || fail "install writes Antigravity hooks to ~/.gemini and each T3 provider folder"
+[[ $($HOOKS print antigravity | grep -c '^# antigravity: ') == 3 && $(print antigravity | jq -r 'keys | join(",")') == "notched" ]] \
+  || fail "print names every Antigravity hooks file and emits one JSON snippet"
+[[ $($HOOKS install antigravity | grep -v '^unchanged:' | grep -v '^installed ' || true) == "" ]] \
+  || fail "reinstalling with T3 provider folders changes nothing"
+$HOOKS uninstall antigravity >/dev/null
+[[ $(jq . "$A") == "$original" && $(jq . "$T3A") == "$t3_original" && $(jq -c . "$T3B") == "{}" ]] \
+  || fail "uninstall strips notched from ~/.gemini and every T3 provider folder"
+[[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "uninstall removes the helper when T3 folders are clean too"
+
+# T3 Code Antigravity without ~/.gemini: never creates ~/.gemini.
+mv "$T/gemini" "$T/gemini.aside"
+rm -f "$T3B"
+$HOOKS install >/dev/null
+[[ ! -e $T/gemini && $(jq -r 'keys_unsorted | join(",")' "$T3A") == "local-lint,notched" \
+   && $(jq -r 'keys_unsorted | join(",")' "$T3B") == "notched" ]] \
+  || fail "T3-only Antigravity install finds the T3 folders without creating ~/.gemini"
+$HOOKS uninstall >/dev/null
+rm -rf "$NOTCHED_T3_ANTIGRAVITY_DIR"
+mv "$T/gemini.aside" "$T/gemini"
+ok "Antigravity hooks cover T3 Code's --gemini-dir provider folders"
 
 # With no agent named, every agent whose folder exists, and nothing else.
 rm -rf "$T/cursor" "$T/claude"

@@ -34,7 +34,7 @@ Notched learns what each agent is doing from the agent's own hooks. Each agent r
 | Claude Code | `claude`, T3 Code | `~/.claude/settings.json` |
 | Codex | `codex`, the ChatGPT app, T3 Code | `~/.codex/hooks.json` |
 | Cursor | the Cursor editor, `cursor-agent`, T3 Code | `~/.cursor/hooks.json` |
-| Antigravity | the Antigravity editor, `agy`, T3 Code | `~/.gemini/config/hooks.json` |
+| Antigravity | the Antigravity editor, `agy`, T3 Code | `~/.gemini/config/hooks.json`, `~/.t3/userdata/providers/antigravity/*/config/hooks.json` |
 
 Install Notched first, then:
 
