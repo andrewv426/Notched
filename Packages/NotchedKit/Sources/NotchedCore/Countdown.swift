@@ -6,8 +6,7 @@
 public typealias Instant = ContinuousClock.Instant
 
 /// A positive, bounded timer length. Only a validating init exists, so every countdown can start.
-/// The upper bound is exactly the largest value a `DurationEntry` can spell (999 minutes), so
-/// "the entry can start" is the same as "the entry is not zero".
+/// The upper bound is well past what the dial reaches (`NotchState.dialRange`).
 public struct TimerDuration: Hashable, Comparable, Sendable {
     public static let range: ClosedRange<Int> = 1...(999 * 60)
 

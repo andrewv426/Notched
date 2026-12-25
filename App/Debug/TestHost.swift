@@ -17,12 +17,10 @@ import NotchedCore
 /// user's way on their own Mac:
 /// - the notch is a synthetic one on a screen 30 000 pt off-screen, so the panel can take the mouse
 ///   for a moment without ever sitting under the user's pointer;
-/// - the panel is transparent, and never becomes key, so the user's keystrokes stay theirs;
-/// - checks that need key focus are skipped and listed in result.txt;
+/// - the panel is transparent;
 /// - App Nap is held off so the deadline alarm is not throttled.
 ///
-/// In the foreground (the Tart VM) the panel sits on the real screen, which there has no notch, and
-/// may become key, so the focus checks run.
+/// In the foreground (the Tart VM) the panel sits on the real screen, which there has no notch.
 @MainActor
 enum TestHost {
     private nonisolated static let environment = ProcessInfo.processInfo.environment
@@ -33,7 +31,7 @@ enum TestHost {
     static let isLiveMedia = isActive && environment["NOTCHED_SELFTEST_MEDIA"] == "live"
 
     static var shellOptions: ShellOptions {
-        ShellOptions(followsRealInput: false, mayTakeKeyFocus: !isBackground, mayActivateApps: false,
+        ShellOptions(followsRealInput: false, mayActivateApps: false,
                      followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
                      agentInbox: (selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()))
                          .appendingPathComponent("agents", isDirectory: true))

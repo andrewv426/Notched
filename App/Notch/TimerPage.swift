@@ -6,7 +6,6 @@ extension Phase {
         switch self {
         case .focus: "Focus"
         case .rest: "Break"
-        case .custom: "Custom"
         }
     }
 
@@ -14,14 +13,11 @@ extension Phase {
         switch self {
         case .focus: "Focus done"
         case .rest: "Break over"
-        case .custom: "Time's up"
         }
     }
 }
 
 private extension NotchState {
-    var isTyping: Bool { surface.mode == .editing }
-
     /// The phase on screen: the run's while one is going, otherwise the one Start would run.
     var shownPhase: Phase { countdown.isActive ? countdown.phase ?? selection : selection }
 }
@@ -30,7 +26,7 @@ struct TimerTitle: View {
     let state: NotchState
 
     var body: some View {
-        if case .finished(let f) = state.countdown, !state.isTyping {
+        if case .finished(let f) = state.countdown {
             StripLabel(f.phase.doneText, color: Palette.accent)
         } else {
             StripLabel(state.shownPhase.name)
@@ -38,7 +34,8 @@ struct TimerTitle: View {
     }
 }
 
-/// The time and its controls, the run as a ruler, and below it the phases, or when this one ends.
+/// The time and its controls; the dial that sets it, or the run as a ruler; and below, the phases and
+/// presets, or when this one ends.
 struct TimerPage: View {
     let state: NotchState
     let send: (NotchEvent) -> Void
@@ -52,7 +49,19 @@ struct TimerPage: View {
             }
             .frame(maxHeight: .infinity)
 
-            ruler.padding(.bottom, 8)
+            ZStack {
+                if state.countdown.isActive {
+                    ruler.frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 4)
+                        .transition(.blurReplace)
+                } else {
+                    DurationDial(minutes: state.startable.seconds / 60, range: NotchState.dialRange) {
+                        send(.setLength(minutes: $0))
+                    }
+                    .transition(.blurReplace)
+                }
+            }
+            .frame(height: DurationDial.height)
+            .padding(.bottom, 4)
 
             ZStack(alignment: .leading) {
                 if state.countdown.isActive {
@@ -78,21 +87,7 @@ struct TimerPage: View {
             }
             .opacity(state.countdown.isPaused ? 0.5 : 1)
         } else {
-            Group {
-                if state.isTyping {
-                    HStack(alignment: .center, spacing: 3) {
-                        if state.entry.minutes > 0 { figure("\(state.entry.minutes)", countsDown: false) }
-                        Caret()
-                        figure(state.entry.minutes > 0 ? ":00" : "0:00", countsDown: false).foregroundStyle(Palette.unlit)
-                    }
-                } else {
-                    figure(Readout(wholeSeconds: state.startable?.seconds ?? 0).text, countsDown: false)
-                        .foregroundStyle(state.startable == nil ? Palette.unlit : Palette.ink)
-                }
-            }
-            .contentShape(Rectangle())
-            .onTapGesture { send(.select(.custom)) }
-            .help("Click and type minutes. Return starts, Esc closes.")
+            figure(Readout(wholeSeconds: state.startable.seconds).text, countsDown: false)
         }
     }
 
@@ -117,31 +112,23 @@ struct TimerPage: View {
             case .idle, .finished: ("Start", .start)
             }
             RoundButton(help: help, prominent: true) { send(.timer(action)) } icon: { PlayPause(isPlaying: action == .pause) }
-                .disabled(!state.countdown.isActive && state.startable == nil)
         }
     }
 
     @ViewBuilder
     private var ruler: some View {
-        if let total = state.countdown.isActive ? state.countdown.total : state.startable {
+        if let total = state.countdown.total {
             let ruler = Ruler(total)
             ClockText(countdown: state.countdown) { now in
-                let reached = state.countdown.isActive
-                    ? ruler.reached(by: total.duration - state.countdown.remaining(at: now)) : nil
-                Notches(count: ruler.steps + 1, lit: reached ?? 0, head: reached, majorEvery: ruler.majorEvery)
+                let reached = ruler.reached(by: total.duration - state.countdown.remaining(at: now))
+                Notches(count: ruler.steps + 1, lit: reached, head: reached, majorEvery: ruler.majorEvery)
             }
-        } else {
-            Notches(count: Ruler.blankCount, lit: 0)
         }
     }
 }
 
-private extension Ruler {
-    /// Nothing typed yet: a plain row.
-    static let blankCount = 51
-}
-
-/// The phases as plain words. A small notch in the accent sits before the chosen one and slides.
+/// The two phases as words, with a small notch in the accent before the chosen one, and the chosen
+/// phase's preset lengths at the other end.
 private struct PhasePicker: View {
     let state: NotchState
     let send: (NotchEvent) -> Void
@@ -149,7 +136,7 @@ private struct PhasePicker: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            ForEach(Phase.choices, id: \.self) { choice in
+            ForEach(Phase.allCases, id: \.self) { choice in
                 let selected = state.selection == choice
                 Button { send(.select(choice)) } label: {
                     HStack(spacing: 4) {
@@ -161,12 +148,6 @@ private struct PhasePicker: View {
                         .frame(width: 2, height: 10)
                         .padding(.trailing, 2)
                         Text(choice.name)
-                        if let minutes = state.duration(of: choice).map({ $0.seconds / 60 }) {
-                            Text(minutes, format: .number)
-                                .monospacedDigit()
-                                .foregroundStyle(selected ? Palette.secondary : Palette.tertiary)
-                                .contentTransition(.numericText())
-                        }
                     }
                     .font(.label(12))
                     .foregroundStyle(selected ? Palette.ink : Palette.tertiary)
@@ -176,9 +157,28 @@ private struct PhasePicker: View {
                 .buttonStyle(Touch(hoverScale: 1.02))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
+            Spacer(minLength: 0)
+            HStack(spacing: 2) {
+                ForEach(state.selection.presets, id: \.self) { minutes in
+                    let selected = state.startable.seconds == minutes * 60
+                    Button { send(.setLength(minutes: minutes)) } label: {
+                        Text(minutes, format: .number)
+                            .font(.label(12).monospacedDigit())
+                            .foregroundStyle(selected ? Palette.ink : Palette.tertiary)
+                            .frame(width: 30, height: 20)
+                            .selectedInRow(selected)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(Touch(hoverScale: 1.06))
+                    .help("\(minutes) minutes")
+                    .accessibilityLabel("\(minutes) minutes")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .selectionBackground(Capsule())
         }
-        .fixedSize(horizontal: true, vertical: false)
         .animation(Motion.swap, value: state.selection)
+        .animation(Motion.swap, value: state.startable)
     }
 }
 
@@ -200,19 +200,5 @@ private struct RunFooter: View {
         }
         .font(.label(12))
         .foregroundStyle(Palette.tertiary)
-    }
-}
-
-private struct Caret: View {
-    @State private var visible = true
-
-    var body: some View {
-        Capsule()
-            .fill(Palette.accent)
-            .frame(width: 2, height: 34)
-            .opacity(visible ? 1 : 0.1)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.5).repeatForever()) { visible = false }
-            }
     }
 }

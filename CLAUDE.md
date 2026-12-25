@@ -28,9 +28,7 @@ The user keeps working on this Mac while tests run, so test in the background by
 
 | Not checked in the background | Why | How to check it |
 |---|---|---|
-| The panel becoming key while a duration is typed, and handing the keyboard back | A background run never takes the keyboard | `Scripts/vm-selftest.sh` (the Tart VM, below) |
-| The real mouse: clicks on the physical notch, closing when the pointer leaves, clicks reaching menu-bar items beside the notch through the transparent canvas, drags | The self-test sends synthetic pointer events; the VM has no notch | By hand on a notched MacBook |
-| The real keyboard path: typing into the panel from another app | The self-test sends key events straight to the panel | By hand |
+| The real mouse: clicks on the physical notch, closing when the pointer leaves, clicks reaching menu-bar items beside the notch through the transparent canvas, dragging the duration tape, scrolling it with a trackpad (momentum) or wheel | The self-test sends synthetic pointer events; the VM has no notch | By hand on a notched MacBook |
 | How it looks over the real menu bar, the spring animation, full-screen Spaces | Snapshots render the panel to a bitmap off-screen | The PNGs from `Scripts/vm-selftest.sh` (no notch there), or by hand |
 | Behaviour across sleep and wake | Not scripted | By hand: start a timer, sleep, wake after it ends |
 | The agents' real hooks firing from the user's own config (Claude Code, Codex, Cursor, Antigravity; in a terminal, their apps and T3 Code) | The self-test writes inbox files and runs the helper itself. `Scripts/agent-hooks-live.sh` runs one real turn in `claude`, `codex`, `agy` and `cursor-agent` with the installer's hooks in a temporary project or `CODEX_HOME`, never the user's files; it costs a few tokens, so it is not part of `verify.sh` | By hand: `Scripts/agent-hooks.sh install`, trust the hooks in `codex` → `/hooks`, run each agent, and watch `~/Library/Application Support/Notched/agents` |
@@ -46,11 +44,11 @@ Agents working in this repo never send playback commands or change the volume on
 
 Agents working in this repo never run `Scripts/agent-hooks.sh install` or `uninstall` against the user's real hook files (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.cursor/hooks.json`, `~/.gemini/config/hooks.json`), and never trust hooks or projects in the user's Codex or Cursor config; `Scripts/agent-hooks-test.sh` tests the script on temporary copies. Only the user runs it for real.
 
-The self-test skips focus checks it cannot run and lists them as `skip` in the `RESULT` line, never passing them silently.
+The self-test lists any check it cannot run as `skip` in the `RESULT` line, never passing them silently.
 
 ### Foreground checks in the Tart VM
 
-The Tart macOS VM `flotion-test` is installed on this Mac (macOS 26, Xcode 26.5, XcodeGen; shared with the Flotion and ArcX projects). Tart lives at `~/.local/bin/tart`. The panel can take the keyboard inside the VM without touching the user's screen, so use it, without asking first:
+The Tart macOS VM `flotion-test` is installed on this Mac (macOS 26, Xcode 26.5, XcodeGen; shared with the Flotion and ArcX projects). Tart lives at `~/.local/bin/tart`. The app runs on a real screen inside the VM without touching the user's, so use it, without asking first:
 
 ```bash
 Scripts/vm-selftest.sh
@@ -59,7 +57,7 @@ Scripts/vm-selftest.sh
 - It copies the checkout (uncommitted changes included) to `~/notched-vm/<checkout name>` in the VM, runs `Scripts/verify.sh` there, runs the self-test in the foreground on the VM's real screen, and copies `result.txt`, `app.log` and the PNGs to `.build/vm-selftest/`. It fails if a check fails or is skipped.
 - The VM must be running with its user logged in to the desktop. `tart list` shows its state; if it is stopped, start it with `~/.local/bin/tart run --no-graphics flotion-test &`. `NOTCHED_VM=<name>` picks another VM.
 - One app build at a time in the VM: if another project's run is going (`tart exec flotion-test pgrep -fl xcodebuild`), wait for it.
-- The VM screen has no notch, so the run covers the fallback pill, not the hardware cutout. It still does not cover the real mouse and keyboard path.
+- The VM screen has no notch, so the run covers the fallback pill, not the hardware cutout. It still does not cover the real mouse.
 
 ### Tell the user what was not verified
 

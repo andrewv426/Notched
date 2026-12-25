@@ -128,7 +128,7 @@ public struct NotchGeometry: Equatable, Sendable {
         static let timerAgentWidth: CGFloat = 72
         static let panelWing: CGFloat = 90
         static let panelMinWidth: CGFloat = 432
-        static let panelBody: CGFloat = 114
+        static let panelBody: CGFloat = 124
         static let statusBody: CGFloat = 184
     }
 }

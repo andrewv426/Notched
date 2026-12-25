@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the in-app self-test in the foreground inside a Tart macOS VM, so the checks that need
-# keyboard focus run too. The app takes focus inside the VM, never on this Mac's screen.
+# Runs the in-app self-test in the foreground inside a Tart macOS VM, on a real screen,
+# with the live media check after it. Nothing shows on this Mac's screen.
 #
 # Usage: Scripts/vm-selftest.sh [checkout]   (default: this checkout, uncommitted changes included)
 #   NOTCHED_VM=<name>   the VM to use (default: flotion-test). It must be running, with its user
