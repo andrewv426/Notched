@@ -20,8 +20,7 @@ final class AppUsageSampler {
         reading?.cancel()
         guard let metric else { return }
         reading = Task { [reader, deliver] in
-            // a second reading soon, so rates do not keep the view waiting. memory is no rate, and
-            // its reading is the costly one
+            // a second reading soon, so rates do not keep the view waiting. memory is no rate
             var wait = Duration.seconds(metric == .memory ? 5 : 1)
             while !Task.isCancelled {
                 let now = await reader.read(metric)
