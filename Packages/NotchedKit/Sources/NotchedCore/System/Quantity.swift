@@ -22,6 +22,14 @@ public struct Quantity: Equatable, Sendable {
 
     public static func watts(_ watts: Double) -> Quantity { Quantity(watts, "W") }
 
+    /// One app's share, where small differences are the point.
+    public static func share(_ share: Double) -> Quantity { Quantity(share * 100, "%") }
+
+    /// One app's draw, which is often a small part of a watt.
+    public static func draw(_ watts: Double) -> Quantity {
+        watts < 1 ? Quantity(whole: watts * 1000, "mW") : Quantity(watts, "W")
+    }
+
     /// Memory counts in 1024s, as Activity Monitor and the Mac's own spec do.
     public static func memory(_ bytes: Double) -> Quantity { scaled(bytes / 1_048_576, by: 1024, ["MB", "GB", "TB"]) }
 

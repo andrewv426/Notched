@@ -105,7 +105,7 @@ private extension SystemDetails.Heat {
 }
 
 /// How the Mac is doing: one figure for each metric, and the last five minutes and the details of the
-/// one that is picked.
+/// one that is picked, or the apps using it.
 struct StatusPage: View {
     let system: SystemStatus
     let send: (NotchEvent) -> Void
@@ -113,10 +113,22 @@ struct StatusPage: View {
     @State private var pointed: Int?
 
     var body: some View {
+        ZStack {
+            if let board = system.usage {
+                AppUsageView(board: board, disk: system.details.disk, send: send).transition(.blurReplace)
+            } else {
+                overview.transition(.blurReplace)
+            }
+        }
+        .animation(Motion.swap, value: system.usage?.metric)
+    }
+
+    private var overview: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 ForEach(system.metrics, id: \.self) { metric in
-                    Button { send(.showMetric(metric)) } label: { tile(metric) }
+                    // a second click on the picked figure goes into it
+                    Button { send(metric == system.metric ? .showUsage(true) : .showMetric(metric)) } label: { tile(metric) }
                         .buttonStyle(Touch(hoverScale: 1.03))
                         .accessibilityAddTraits(metric == system.metric ? .isSelected : [])
                 }
@@ -129,6 +141,16 @@ struct StatusPage: View {
                     Text(system.summary).foregroundStyle(Palette.secondary)
                     Spacer()
                     if system.metric != .storage { Text(caption).foregroundStyle(Palette.tertiary) }
+                    Button { send(.showUsage(true)) } label: {
+                        HStack(spacing: 3) {
+                            Text("By app")
+                            GlyphIcon(.forward, size: 9, pen: 2)
+                        }
+                        .padding(.leading, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(Touch(hoverScale: 1.05))
+                    .foregroundStyle(Palette.ink)
                 }
                 .font(.label(11).monospacedDigit())
                 .contentTransition(.numericText())

@@ -699,6 +699,24 @@ enum SelfTest {
         if let pixels = snapshot("25-status-battery-low") {
             check(pixels.share(of: accent, tolerance: 40) > accentShare, "a battery about to run out is in the accent")
         }
+
+        // MARK: Who is using it
+
+        check(state.usageRequest == nil, "no processes are read before the by-app view opens")
+        for (number, metric) in zip(26..., state.system.metrics) {
+            controller.send(.showMetric(metric))
+            controller.send(.showUsage(true))
+            check(state.usageRequest == metric, "the by-app view asks for the \(metric) apps")
+            let start = Instant.now
+            for step in 0...1 {
+                controller.send(.usage(made(metric, step: Double(step))), at: start.advanced(by: .seconds(2 * step)))
+            }
+            check(state.system.usage?.rows?.first?.name == "Dia", "and ranks them, got \(state.system.usage?.rows?.map(\.name) ?? [])")
+            await pause(0.8)
+            _ = snapshot("\(number)-apps-\(metric)")
+            controller.send(.showUsage(false))
+            check(state.usageRequest == nil, "going back stops the reading")
+        }
         controller.send(.pointerDown(farAway))
         check(state.statusPace == .background, "closing the notch slows the readings down")
 
@@ -713,6 +731,27 @@ enum SelfTest {
             check((0.5...400).contains(watts), "and what the Mac draws, got \(watts) W")
         } else {
             log.append("note this Mac has no power sensor, as in a VM")
+        }
+
+        let reader = AppUsageReader()
+        for metric in StatusMetric.allCases {
+            let spent = cpuSeconds(), began = Instant.now
+            var found = 0
+            for _ in 0..<5 {
+                switch await reader.read(metric).content {
+                case .processes(let processes): found = processes.count
+                case .apps(let apps): found = apps.count
+                }
+            }
+            let wall = began.duration(to: .now) / 5, cpu = (cpuSeconds() - spent) / 5
+            log.append("PERF by-app \(metric): \(found) entries, \(Int(wall / .milliseconds(1))) ms a read, \(Int(cpu * 1000)) ms CPU with its tools")
+            // a VM may have no traffic, apps or energy counters
+            check(found > 0 || metric == .network || metric == .storage, "the reader lists the \(metric) users")
+        }
+        if case .processes(let own) = await reader.read(.memory).content {
+            check(own.contains { $0.pid == ProcessInfo.processInfo.processIdentifier && $0.app == "Notched" && ($0.memory ?? 0) > 1e6 },
+                  "and files this app under its own name, with its footprint")
+            check(own.contains { $0.pid == 1 && $0.app == "macOS" && ($0.memory ?? 0) > 0 }, "and root's launchd under macOS")
         }
 
         // MARK: Screens
@@ -732,6 +771,32 @@ enum SelfTest {
             log.append("note macOS made the background app active \(TestHost.focusTakenCount) time(s); it gave focus straight back")
         }
         finish(log: log, passed: passed, failed: failed, skipped: skipped, output: output)
+    }
+
+    /// Made-up figures, so the pictures hold nothing from this Mac and the ranking is known.
+    private static func made(_ metric: StatusMetric, step: Double) -> UsageReading {
+        let apps = ["Dia", "T3 Code", "macOS", "Spotify", "yt-rust", "Discord", "Notes", "Finder"]
+        if metric == .storage {
+            return UsageReading(metric: metric, content: .apps(apps.filter { $0 != "macOS" }.enumerated().map {
+                InstalledApp(name: $1, bytes: 9e9 / Double($0 + 1))
+            } + [InstalledApp(name: "New", bytes: nil)]))
+        }
+        return UsageReading(metric: metric, content: .processes(apps.enumerated().flatMap { place, app in
+            (0..<(place < 3 ? 5 - place : 1)).map { helper in
+                let size = 1 / Double((place + 1) * (place + 1))
+                return ProcessUsage(pid: Int32(place * 10 + helper), app: app, cpu: step * size, memory: size * 7e8,
+                                    energy: step * size * 2, connections: ["a": Carried(received: step * size * 9e5, sent: step * size * 9e4)])
+            }
+        }), cores: 12)
+    }
+
+    /// Processor time this app and the tools it has run have used.
+    private static func cpuSeconds() -> Double {
+        [RUSAGE_SELF, RUSAGE_CHILDREN].reduce(0) { total, who in
+            var usage = rusage()
+            getrusage(who, &usage)
+            return total + [usage.ru_utime, usage.ru_stime].reduce(0) { $0 + Double($1.tv_sec) + Double($1.tv_usec) / 1e6 }
+        }
     }
 
     /// The live media check, for the Tart VM only (`Scripts/vm-selftest.sh`): the real adapter reads a
