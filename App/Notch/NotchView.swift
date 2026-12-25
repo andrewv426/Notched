@@ -55,7 +55,11 @@ struct NotchView: View {
                 ForEach(sections.indices, id: \.self) { index in
                     let (page, rect) = sections[index]
                     let part: AgentWing.Part = !splitAgents ? .both : rect.midX < state.geometry.notch.midX ? .working : .review
-                    activity(page, state: state, part: part, compact: pages == [.timer, .agents])
+                    let compact = pages == [.timer, .agents]
+                    activity(page, state: state, part: part, compact: compact)
+                        // the shape's top corners flare over the outer 8 pt
+                        .padding(.leading, !compact && index == 0 ? 8 : 0)
+                        .padding(.trailing, !compact && index == sections.count - 1 ? 8 : 0)
                         .frame(width: rect.width, height: rect.height)
                         .overlay(alignment: .leading) {
                             if index > 0, sections[index - 1].rect.maxX == rect.minX {
@@ -106,7 +110,7 @@ struct NotchView: View {
                     .fixedSize()
                     TimerReadout(countdown: state.countdown, done: done, size: 11)
                 }
-                .padding(.leading, 12)
+                .padding(.leading, 16)
                 .padding(.trailing, 6)
             } else {
                 HStack(spacing: 6) {
@@ -116,7 +120,7 @@ struct NotchView: View {
             }
         case .agents:
             AgentWing(agents: state.agents, part: part)
-                .padding(.trailing, compact ? 8 : 0)
+                .padding(.trailing, compact ? 16 : 0)
         case .music:
             if let playing = state.media.nowPlaying {
                 HStack(spacing: 8) {

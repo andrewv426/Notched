@@ -126,6 +126,7 @@ private struct NotchSlider: View {
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged {
+                        guard proxy.size.width > 0 else { return }
                         dragging = true
                         changed(min(max($0.location.x / proxy.size.width, 0), 1))
                     }

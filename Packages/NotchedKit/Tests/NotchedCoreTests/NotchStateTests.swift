@@ -279,6 +279,14 @@ private func minutes(_ m: Int) -> Duration { .seconds(m * 60) }
         #expect(g.notch.maxY == frame.maxY)
     }
 
+    @Test(arguments: [CGFloat(180), 188, 200, 220])
+    func fourTabsFitBesideACameraOfAnyWidth(width: CGFloat) {
+        let screen = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let g = NotchGeometry(screenFrame: screen, hardwareNotch: CGRect(x: 864 - width / 2, y: 1085, width: width, height: 32))
+        // 28 pt a tab, and 14 to the edge
+        #expect(g.panel(body: 0).maxX - g.notch.maxX >= 4 * 28 + 14)
+    }
+
     @Test func theCanvasHoldsEveryLayoutFlushWithTheTop() {
         for layout in NotchLayout.allCases {
             let r = geometry.activeRect(for: layout)
