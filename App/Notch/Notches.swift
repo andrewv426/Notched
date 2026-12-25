@@ -60,18 +60,14 @@ struct Dial: View {
     }
 }
 
-/// The dial turning: agents are working.
+/// The dial turning: something is working. It turns under Reduce Motion too, as a system spinner
+/// does: only the brightness goes round, and a still one looks stuck.
 struct WorkingDial: View {
     var size: CGFloat = 12
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if reduceMotion {
-            face(at: 0)
-        } else {
-            TimelineView(.periodic(from: .now, by: 0.1)) { context in
-                face(at: Int(context.date.timeIntervalSinceReferenceDate * 10) % 8)
-            }
+        TimelineView(.periodic(from: .now, by: 0.1)) { context in
+            face(at: Int(context.date.timeIntervalSinceReferenceDate * 10) % 8)
         }
     }
 
@@ -101,11 +97,11 @@ private struct DialFace: View {
     }
 }
 
-/// Four bars that dance while music plays and settle to dots when it stops.
+/// Four bars that dance while music plays and settle to dots when it stops. Like the working dial,
+/// they keep going under Reduce Motion.
 struct Bars: View {
     let playing: Bool
     var height: CGFloat = 12
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let beats: [(low: CGFloat, high: CGFloat, seconds: Double)] = [
         (0.3, 0.75, 0.42), (0.45, 1, 0.34), (0.25, 0.85, 0.5), (0.35, 0.6, 0.38),
@@ -114,7 +110,7 @@ struct Bars: View {
     var body: some View {
         HStack(spacing: height * 0.17) {
             ForEach(Self.beats.indices, id: \.self) { i in
-                Bar(beat: Self.beats[i], dancing: playing && !reduceMotion, still: playing ? Self.beats[i].high : 0.17)
+                Bar(beat: Self.beats[i], dancing: playing)
             }
         }
         .frame(height: height)
@@ -126,13 +122,12 @@ struct Bars: View {
     private struct Bar: View {
         let beat: (low: CGFloat, high: CGFloat, seconds: Double)
         let dancing: Bool
-        let still: CGFloat
         @State private var up = false
 
         var body: some View {
             GeometryReader { proxy in
                 Capsule()
-                    .frame(height: proxy.size.height * (dancing ? (up ? beat.high : beat.low) : still))
+                    .frame(height: proxy.size.height * (dancing ? (up ? beat.high : beat.low) : 0.17))
                     .frame(maxHeight: .infinity)
             }
             .frame(width: 2)
