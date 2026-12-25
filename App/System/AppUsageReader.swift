@@ -14,6 +14,12 @@ actor AppUsageReader {
     private static let responsible: Responsible? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         .map { unsafeBitCast($0, to: Responsible.self) }
 
+    /// Other users' footprints, macOS's own among them, and when `top` gave them.
+    private var others: (footprints: [ProcessUsage], at: Instant)?
+
+    /// `top` costs most of a second of processor time, and what it alone can see changes slowly.
+    private static let othersInterval: Duration = .seconds(60)
+
     func read(_ metric: StatusMetric) async -> UsageReading {
         let content: UsageReading.Content = switch metric {
         case .cpu: .processes(await processorTimes())
@@ -31,12 +37,25 @@ actor AppUsageReader {
         }
     }
 
-    /// Footprints, the figure Activity Monitor calls Memory. The kernel gives an app only its own
-    /// user's; `top` has everyone's, and costs most of a second of processor time a run.
+    /// Footprints, the figure Activity Monitor calls Memory. The kernel gives an app its own user's;
+    /// the rest come from `top`, once a minute.
     private func footprints() async -> [ProcessUsage] {
-        ProcessText.top(await Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).compactMap { row in
-            Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, memory: row.footprint) }
+        let own = Self.pids().compactMap { pid in
+            Self.rusage(pid).flatMap { usage in
+                Self.app(of: pid).map { ProcessUsage(pid: pid, app: $0, memory: Double(usage.ri_phys_footprint)) }
+            }
         }
+        let mine = Set(own.map(\.pid))
+        if others.map({ $0.at.duration(to: .now) >= Self.othersInterval }) ?? true {
+            let all = ProcessText.top(await Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem"))
+            // cut short when the page is left
+            guard !Task.isCancelled, !all.isEmpty else { return own }
+            others = (all.filter { !mine.contains($0.pid) }.compactMap { row in
+                Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, memory: row.footprint) }
+            }, .now)
+        }
+        // one that has quit since, or whose pid is now one of this user's
+        return own + (others?.footprints ?? []).filter { !mine.contains($0.pid) && Self.app(of: $0.pid) == $0.app }
     }
 
     /// Nil for another user's process. A virtual machine counts no energy.

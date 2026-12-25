@@ -773,6 +773,7 @@ enum SelfTest {
             check(own.contains { $0.pid == ProcessInfo.processInfo.processIdentifier && $0.app == "Notched" && ($0.memory ?? 0) > 1e6 },
                   "and files this app under its own name, with its footprint")
             check(own.contains { $0.pid == 1 && $0.app == "macOS" && ($0.memory ?? 0) > 0 }, "and root's launchd under macOS")
+            check(Set(own.map(\.pid)).count == own.count, "and each process once")
         }
 
         // MARK: Screens
