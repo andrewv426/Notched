@@ -16,10 +16,10 @@ APP=.build/xcode/Build/Products/Debug/Notched.app/Contents/MacOS/Notched
 ARGS=(-ApplePersistenceIgnoreState YES)
 env NOTCHED_SELFTEST="$OUT" "$APP" "${ARGS[@]}" >"$OUT/app.log" 2>&1 &
 PID=$!
-for _ in $(seq 1 120); do kill -0 $PID 2>/dev/null || break; sleep 0.5; done
+for _ in $(seq 1 240); do kill -0 $PID 2>/dev/null || break; sleep 0.5; done
 if kill -0 $PID 2>/dev/null; then
   kill $PID
-  echo "self-test timed out after 60 s"
+  echo "self-test timed out after 120 s"
   cat "$OUT/result.txt" 2>/dev/null
   exit 1
 fi

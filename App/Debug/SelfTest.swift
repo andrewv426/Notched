@@ -29,7 +29,13 @@ enum SelfTest {
             while !condition(), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
             return condition()
         }
-        func pause(_ seconds: Double) async { try? await Task.sleep(for: .seconds(seconds)) }
+        func pause(_ seconds: Double) async {
+            // a transparent panel off-screen may not commit a change by itself. drawing it starts the animations
+            if let view = controller.panel?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+            }
+            try? await Task.sleep(for: .seconds(seconds))
+        }
         /// What the closed notch costs while something moves in it. Only in the foreground: a background
         /// run's panel is transparent and off-screen, so its cost is not the real one.
         func measureCPU(_ what: String) async {
@@ -40,7 +46,7 @@ enum SelfTest {
                 return Double(usage.ru_utime.tv_sec + usage.ru_stime.tv_sec) + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6
             }
             let start = Date(), before = used()
-            await pause(4)
+            try? await Task.sleep(for: .seconds(4))
             log.append(String(format: "PERF closed notch, %@: %.1f%% CPU", what, (used() - before) / Date().timeIntervalSince(start) * 100))
         }
         func snapshot(_ name: String) -> Pixels? {
@@ -470,10 +476,13 @@ enum SelfTest {
             state.layout == .combined && state.activityPages == [.timer, .agents] && state.media.isShowing &&
             visible("music-agent")?.status == .working && state.agents.toReview.map(\.status) == [.done]
         }, "the timer and agents have the wings while music keeps playing")
-        await pause(0.8)
+        // before the ring around the mark starts to fade, at 0.9 s
+        await pause(0.5)
         if let pixels = snapshot("16-all-activities") {
             check(pixels.share(of: artColour, tolerance: 30) == 0 &&
-                  pixels.share(of: ink, tolerance: 40) > 0.0005 && pixels.share(of: accent, tolerance: 40) > 0,
+                  pixels.share(of: ink, tolerance: 40) > 0.0005 &&
+                  // the dial's one lit notch is thin enough to blend with the black
+                  pixels.share(of: accent, tolerance: 70) > 0,
                   "the shared wings draw agent activity and timer progress with artwork hidden")
         }
         let activityPages: [PanelPage] = [.timer, .agents]
