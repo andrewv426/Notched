@@ -12,17 +12,6 @@ private extension StatusMetric {
         }
     }
 
-    /// What the figures are, and what they leave out.
-    var limits: String {
-        switch self {
-        case .cpu: "Share of all cores. Leaves out the kernel and what just quit."
-        case .memory: "Footprint, as in Activity Monitor. Updates every 10 seconds."
-        case .power: "Your processes, processor only. Not screen, GPU or radios."
-        case .storage: "App files only, not their documents, data or caches."
-        case .network: "Down + up beyond this Mac. ↑ is the part sent."
-        }
-    }
-
     func amount(_ value: Double) -> Quantity {
         switch self {
         case .cpu: .share(value)
@@ -89,17 +78,9 @@ struct AppUsageView: View {
             .padding(.horizontal, 20)
 
             list.frame(maxHeight: .infinity)
-
-            Text(board.metric.limits)
-                .font(.label(10))
-                .foregroundStyle(Palette.tertiary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
         }
         .padding(.top, 4)
-        .padding(.bottom, 10)
+        .padding(.bottom, 4)
     }
 
     @ViewBuilder
