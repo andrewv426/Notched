@@ -113,7 +113,7 @@ private struct Tabs: View {
             ForEach(state.pages, id: \.self) { page in
                 let selected = page == state.page
                 Button { open(page) } label: {
-                    icon(page)
+                    icon(page, color: selected ? Palette.ink : Palette.tertiary)
                         .foregroundStyle(selected ? Palette.ink : Palette.tertiary)
                         .frame(width: 28, height: 22)
                         .overlay(alignment: .topTrailing) {
@@ -134,10 +134,10 @@ private struct Tabs: View {
     }
 
     @ViewBuilder
-    private func icon(_ page: PanelPage) -> some View {
+    private func icon(_ page: PanelPage, color: Color) -> some View {
         switch page {
         case .timer: GlyphIcon(.timer)
-        case .music: Bars(playing: state.media.nowPlaying?.isPlaying == true, height: 11)
+        case .music: Bars(playing: state.media.nowPlaying?.isPlaying == true, height: 11, color: color)
         case .agents: GlyphIcon(.agents)
         case .status: GlyphIcon(.status)
         }

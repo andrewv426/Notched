@@ -1,3 +1,4 @@
+import AppKit
 import NotchedCore
 import SwiftUI
 
@@ -52,11 +53,32 @@ struct Dial: View {
 
     var body: some View {
         let reached = min(Int(fraction * 12), 11)
-        DialFace(size: size) { i in
-            done || i == reached ? Palette.accent : i < reached ? Palette.ink : Palette.dialUnlit
+        // shapes, because one Canvas on screen keeps some 115 MB of GPU memory
+        ZStack {
+            ForEach(0..<12, id: \.self) { i in
+                Tick(turn: Double(i) / 12, pen: size * 0.1)
+                    .stroke(done || i == reached ? Palette.accent : i < reached ? Palette.ink : Palette.dialUnlit,
+                            style: StrokeStyle(lineWidth: size * 0.1, lineCap: .round))
+            }
         }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
         .animation(.easeOut(duration: 0.3), value: reached)
         .animation(.easeOut(duration: 0.3), value: done)
+    }
+}
+
+/// One notch of a round dial, pointing at `turn` of the way round from the top.
+private struct Tick: Shape {
+    let turn: Double
+    let pen: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let c = rect.width / 2, angle = 2 * .pi * turn - .pi / 2
+        var p = Path()
+        p.move(to: CGPoint(x: c + c * 0.56 * cos(angle), y: c + c * 0.56 * sin(angle)))
+        p.addLine(to: CGPoint(x: c + (c - pen / 2) * cos(angle), y: c + (c - pen / 2) * sin(angle)))
+        return p
     }
 }
 
@@ -66,34 +88,44 @@ struct WorkingDial: View {
     var size: CGFloat = 12
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 0.1)) { context in
-            face(at: Int(context.date.timeIntervalSinceReferenceDate * 10) % 8)
-        }
-    }
-
-    private func face(at step: Int) -> some View {
-        DialFace(count: 8, size: size) { i in Color(white: 0.97 - 0.1 * Double((step - i + 8) % 8)) }
+        Loop { WorkingDialView(size: size) }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
     }
 }
 
-private struct DialFace: View {
-    var count = 12
-    let size: CGFloat
-    let color: (Int) -> Color
+private final class WorkingDialView: LoopView {
+    private static let count = 8, step = 0.1
 
-    var body: some View {
-        Canvas { context, canvas in
-            let c = canvas.width / 2, pen = canvas.width * (count > 8 ? 0.1 : 0.13)
-            for i in 0..<count {
-                let a = 2 * .pi * Double(i) / Double(count) - .pi / 2
-                var notch = Path()
-                notch.move(to: CGPoint(x: c + c * 0.56 * cos(a), y: c + c * 0.56 * sin(a)))
-                notch.addLine(to: CGPoint(x: c + (c - pen / 2) * cos(a), y: c + (c - pen / 2) * sin(a)))
-                context.stroke(notch, with: .color(color(i)), style: StrokeStyle(lineWidth: pen, lineCap: .round))
-            }
+    init(size: CGFloat) {
+        let bounds = CGRect(x: 0, y: 0, width: size, height: size), pen = size * 0.13
+        super.init(layers: (0..<Self.count).map { i in
+            let tick = CAShapeLayer()
+            tick.frame = bounds
+            tick.path = Tick(turn: Double(i) / Double(Self.count), pen: pen).path(in: bounds).cgPath
+            tick.lineWidth = pen
+            tick.lineCap = .round
+            tick.strokeColor = .white
+            tick.opacity = Self.brightness(of: i, at: 0)
+            return tick
+        })
+    }
+
+    private static func brightness(of tick: Int, at step: Int) -> Float { 0.97 - 0.1 * Float((step - tick + count) % count) }
+
+    override func animate() {
+        let turn = Double(Self.count) * Self.step
+        for (i, tick) in loops.enumerated() where tick.animation(forKey: "turn") == nil {
+            let brightness = CAKeyframeAnimation(keyPath: "opacity")
+            brightness.values = (0..<Self.count).map { Self.brightness(of: i, at: $0) }
+            brightness.calculationMode = .discrete
+            brightness.duration = turn
+            // counted from one clock, so every dial on screen turns together
+            brightness.beginTime = (CACurrentMediaTime() / turn).rounded(.down) * turn
+            brightness.repeatCount = .infinity
+            brightness.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 15, preferred: 10)
+            tick.add(brightness, forKey: "turn")
         }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 
@@ -102,40 +134,119 @@ private struct DialFace: View {
 struct Bars: View {
     let playing: Bool
     var height: CGFloat = 12
-
-    private static let beats: [(low: CGFloat, high: CGFloat, seconds: Double)] = [
-        (0.3, 0.75, 0.42), (0.45, 1, 0.34), (0.25, 0.85, 0.5), (0.35, 0.6, 0.38),
-    ]
+    var color = Palette.ink
 
     var body: some View {
-        HStack(spacing: height * 0.17) {
-            ForEach(Self.beats.indices, id: \.self) { i in
-                Bar(beat: Self.beats[i], dancing: playing)
-            }
+        Loop { BarsView(height: height) } update: { bars, environment in
+            bars.color = color.resolve(in: environment).cgColor
+            bars.playing = playing
         }
-        .frame(height: height)
+        .frame(width: BarsView.width(height: height), height: height)
         .opacity(playing ? 1 : 0.5)
         .animation(Motion.swap, value: playing)
         .accessibilityHidden(true)
     }
+}
 
-    private struct Bar: View {
-        let beat: (low: CGFloat, high: CGFloat, seconds: Double)
-        let dancing: Bool
-        @State private var up = false
+private final class BarsView: LoopView {
+    private static let beats: [(low: CGFloat, high: CGFloat, seconds: Double)] = [
+        (0.3, 0.75, 0.42), (0.45, 1, 0.34), (0.25, 0.85, 0.5), (0.35, 0.6, 0.38),
+    ]
+    private let height: CGFloat
 
-        var body: some View {
-            GeometryReader { proxy in
-                Capsule()
-                    .frame(height: proxy.size.height * (dancing ? (up ? beat.high : beat.low) : 0.17))
-                    .frame(maxHeight: .infinity)
-            }
-            .frame(width: 2)
-            .onChange(of: dancing, initial: true) { _, dancing in
-                withAnimation(dancing ? .easeInOut(duration: beat.seconds).repeatForever(autoreverses: true) : Motion.swap) {
-                    up = dancing
-                }
+    var color = CGColor.white {
+        didSet { if color != oldValue { loops.forEach { $0.backgroundColor = color } } }
+    }
+    var playing = false {
+        didSet {
+            guard playing != oldValue else { return }
+            if playing {
+                loops.forEach { $0.removeAnimation(forKey: "beat") }
+                animate()
+            } else {
+                settle()
             }
         }
     }
+
+    static func width(height: CGFloat) -> CGFloat { 2 * 4 + 3 * height * 0.17 }
+
+    init(height: CGFloat) {
+        self.height = height
+        super.init(layers: Self.beats.indices.map { i in
+            let bar = CALayer()
+            bar.frame = CGRect(x: CGFloat(i) * (2 + height * 0.17), y: (height - height * 0.17) / 2, width: 2, height: height * 0.17)
+            bar.cornerRadius = 1
+            bar.backgroundColor = .white
+            return bar
+        })
+    }
+
+    override func animate() {
+        guard playing else { return }
+        for (bar, beat) in zip(loops, Self.beats) where bar.animation(forKey: "beat") == nil {
+            let dance = CABasicAnimation(keyPath: "bounds.size.height")
+            dance.fromValue = height * beat.low
+            dance.toValue = height * beat.high
+            dance.duration = beat.seconds
+            dance.autoreverses = true
+            dance.repeatCount = .infinity
+            dance.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            dance.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+            bar.add(dance, forKey: "beat")
+        }
+    }
+
+    private func settle() {
+        for bar in loops {
+            let rest = CABasicAnimation(keyPath: "bounds.size.height")
+            rest.fromValue = bar.presentation()?.bounds.height
+            rest.duration = 0.3
+            rest.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            bar.add(rest, forKey: "beat")
+        }
+    }
+}
+
+/// Layers that repeat one small animation for as long as they show. macOS's window server plays it:
+/// a SwiftUI animation that never ends redraws the whole notch from this app for every frame.
+private class LoopView: NSView {
+    let loops: [CALayer]
+
+    init(layers: [CALayer]) {
+        loops = layers
+        super.init(frame: .zero)
+        layer = CALayer()
+        wantsLayer = true
+        layers.forEach { layer?.addSublayer($0) }
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// Top down, as SwiftUI draws, or the dial turns backwards.
+    override var isFlipped: Bool { true }
+
+    /// Starts whatever is not running yet.
+    func animate() {}
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { animate() }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        loops.forEach { $0.contentsScale = window?.backingScaleFactor ?? 2 }
+    }
+
+    /// The notch takes the click, not its decoration.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+private struct Loop<Content: LoopView>: NSViewRepresentable {
+    let make: () -> Content
+    var update: (Content, EnvironmentValues) -> Void = { _, _ in }
+
+    func makeNSView(context: Context) -> Content { make() }
+    func updateNSView(_ view: Content, context: Context) { update(view, context.environment) }
 }

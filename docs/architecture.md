@@ -71,6 +71,8 @@ flowchart LR
 
 **A fixed canvas.** The panel's frame is the union of every layout's rect and changes only when screens change. SwiftUI springs the black shape inside it. Click-through is `ignoresMouseEvents = !capturesPointer`, and one rect per layout answers both "is the pointer on the notch?" and "does the window take this click?".
 
+**Endless animations are layers.** The working dial and the music bars never stop while they show, so they are Core Animation layers (`LoopView` in `Notches.swift`) that the window server plays. As SwiftUI animations they redrew the whole notch from this app for every frame. Nothing in the closed notch uses `Canvas` either: one on screen keeps about 115 MB of GPU memory.
+
 **The panel is never key.** It never takes keystrokes from the app in front. Lengths are set with the pointer: `DurationDial` takes drags and scroll events in one AppKit view, because SwiftUI has no scroll-wheel gesture, and sends `.setLength`. A drag that began on the open notch holds it open even when it leaves the shape.
 
 **One meter, one accent.** The look is white on black, in `Palette`. The one accent marks two things: the point a run has reached, and what waits for the user. Anything measured is a row of notches (`Notches`) or, in the closed notch, the same notches around a dial (`Dial`), which is also the app icon. `Ruler` in the package decides what a notch stands for, so the scale is tested headless. Icons are drawn by `Glyph` on one grid with one pen. The dial redraws when a notch lights, not on every frame. Under Reduce Motion, page slides, ripples and the finished ring stop, but the working dial and the music bars keep going: they say something is happening, and a still one looks stuck.
