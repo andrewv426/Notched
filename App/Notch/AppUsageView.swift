@@ -119,7 +119,7 @@ struct AppUsageView: View {
                 .frame(width: 60, alignment: .leading)
             Text(row.value.text)
                 .foregroundStyle(Palette.secondary)
-                .contentTransition(.numericText())
+                .contentTransition(.opacity)
                 .frame(width: 62, alignment: .trailing)
         }
         .font(.label(11).monospacedDigit())
