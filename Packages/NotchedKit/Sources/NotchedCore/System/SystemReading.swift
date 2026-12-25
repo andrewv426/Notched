@@ -8,16 +8,19 @@ public struct SystemReading: Equatable, Sendable {
     public var watts: Double?
     /// By interface, so one that comes or goes does not look like traffic.
     public var traffic: [String: Traffic]
+    /// Read every time: it is cheap, and the Power figure falls back to it when the Mac has no watt sensor.
+    public var battery: Battery?
     /// Read only while the Status page shows, because parts of it are slow.
     public var details: SystemDetails?
 
     public init(cores: [CoreTicks], memory: MemoryUse? = nil, watts: Double? = nil, traffic: [String: Traffic] = [:],
-                details: SystemDetails? = nil) {
+                battery: Battery? = nil, details: SystemDetails? = nil) {
         self.cores = cores
         self.memory = memory
         self.watts = watts
         self.traffic = traffic
         self.details = details
+        self.battery = battery
     }
 }
 
@@ -81,14 +84,12 @@ public struct SystemDetails: Equatable, Sendable {
     /// 0 to 1.
     public var gpu: Double?
     public var heat: Heat
-    public var battery: Battery?
     /// Nil when it was not read this time, which is most times: it is slow and barely changes.
     public var disk: DiskUse?
 
-    public init(gpu: Double? = nil, heat: Heat = .normal, battery: Battery? = nil, disk: DiskUse? = nil) {
+    public init(gpu: Double? = nil, heat: Heat = .normal, disk: DiskUse? = nil) {
         self.gpu = gpu
         self.heat = heat
-        self.battery = battery
         self.disk = disk
     }
 }

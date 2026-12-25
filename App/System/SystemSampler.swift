@@ -13,6 +13,8 @@ final class SystemSampler {
         self.deliver = deliver
     }
 
+    func stop() { reading?.cancel() }
+
     func reflect(_ pace: StatusPace) {
         guard pace != self.pace else { return }
         self.pace = pace

@@ -11,15 +11,6 @@ private extension StatusMetric {
         case .network: "Network"
         }
     }
-
-    /// A value from the metric's history.
-    func quantity(_ value: Double) -> Quantity {
-        switch self {
-        case .cpu, .memory, .storage: .percent(value)
-        case .power: .watts(value)
-        case .network: .rate(value)
-        }
-    }
 }
 
 private struct Fact: Identifiable {
@@ -34,11 +25,11 @@ private extension SystemStatus {
     /// The metric's one figure. Nil until it has been read.
     func figure(_ metric: StatusMetric) -> Quantity? {
         switch metric {
-        case .cpu: cpu.map(metric.quantity)
-        case .memory: (memory?.usedShare).map(metric.quantity)
-        case .power: watts.map(metric.quantity) ?? (details.battery?.charge).map(Quantity.percent)
-        case .storage: (details.disk?.usedShare).map(metric.quantity)
-        case .network: traffic.map(metric.quantity)
+        case .cpu: cpu.map { quantity($0, for: metric) }
+        case .memory: (memory?.usedShare).map { quantity($0, for: metric) }
+        case .power: (powerUsesWatts ? watts : battery?.charge).map { quantity($0, for: metric) }
+        case .storage: (details.disk?.usedShare).map { quantity($0, for: metric) }
+        case .network: traffic.map { quantity($0, for: metric) }
         }
     }
 
@@ -49,7 +40,7 @@ private extension SystemStatus {
         case .memory:
             memory.map { "\(Quantity.memory($0.used).text) of \(Quantity.memory($0.total).text)" } ?? ""
         case .power:
-            switch (details.battery, details.battery?.minutesLeft.map(Quantity.duration)) {
+            switch (battery, battery?.minutesLeft.map(Quantity.duration)) {
             case (nil, _): "From the wall"
             case (let battery?, let time?) where battery.isCharging: "Charging, full in \(time)"
             case (let battery?, nil) where battery.isCharging: "Charging"
@@ -75,7 +66,7 @@ private extension SystemStatus {
                     Fact(name: "Compressed", value: Quantity.memory(memory.compressed).text),
                     Fact(name: "Swap", value: Quantity.memory(memory.swap).text)]
         case .power:
-            guard let battery = details.battery else { return [] }
+            guard let battery else { return [] }
             var facts = [Fact(name: "Battery", value: Quantity.percent(battery.charge).text, isWarning: warns)]
             if case .adapter(let watts?) = battery.source { facts.append(Fact(name: "Adapter", value: "\(watts) W")) }
             if let health = battery.health { facts.append(Fact(name: "Health", value: Quantity.percent(health).text)) }
@@ -161,6 +152,7 @@ struct StatusPage: View {
             .padding(.horizontal, 20)
         }
         .padding(.top, 4)
+        .onChange(of: system.metric) { pointed = nil }
         .animation(Motion.swap, value: system)
     }
 
@@ -182,9 +174,12 @@ struct StatusPage: View {
                 Text(figure?.unit ?? "").font(.label(10)).foregroundStyle(Palette.tertiary)
             }
             .lineLimit(1)
-            .minimumScaleFactor(0.8)
+            .minimumScaleFactor(0.75)
+            // a figure shrunk to fit keeps its name level with the others
+            .frame(height: 25)
         }
         .padding(.leading, 8)
+        .padding(.trailing, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 48)
         .selectedInRow(selected)
@@ -195,8 +190,9 @@ struct StatusPage: View {
     @ViewBuilder
     private var chart: some View {
         if system.metric == .storage {
-            let lit = Int(((system.details.disk?.usedShare ?? 0) * 60).rounded())
-            Notches(count: 60, lit: lit, head: lit > 0 ? lit - 1 : nil, majorEvery: 6, height: 34)
+            // a mark at each end, so 0 and 100% both have one
+            let reached = (system.details.disk?.usedShare).map { Int(($0 * 60).rounded()) }
+            Notches(count: 61, lit: reached ?? 0, head: reached, majorEvery: 6, height: 34)
                 .transition(.opacity)
         } else {
             HistoryBars(history: system.history(of: system.metric), top: system.chartTop(of: system.metric), pointed: $pointed)
@@ -204,15 +200,22 @@ struct StatusPage: View {
         }
     }
 
-    /// The peak, which is also what the tallest bar stands for, or the bar under the pointer.
+    /// The highest of the five minutes, or the bar under the pointer.
     private var caption: String {
         let history = system.history(of: system.metric)
         if let pointed, history.slots.indices.contains(pointed) {
             let seconds = (history.slots.count - 1 - pointed) * 5
-            let when = seconds == 0 ? "Now" : seconds < 60 ? "\(seconds)s ago" : "\(seconds / 60)m \(seconds % 60)s ago"
-            return "\(when), \(history.slots[pointed].map { system.metric.quantity($0).text } ?? "not measured")"
+            let when = switch (seconds / 60, seconds % 60) {
+            case (0, 0): "Now"
+            case (0, let seconds): "\(seconds)s ago"
+            case (let minutes, 0): "\(minutes)m ago"
+            case (let minutes, let seconds): "\(minutes)m \(seconds)s ago"
+            }
+            return "\(when), \(history.slots[pointed].map { system.quantity($0, for: system.metric).text } ?? "not measured")"
         }
-        return history.peak.map { "5 min peak \(system.metric.quantity($0).text)" } ?? ""
+        // a full battery is no peak
+        let highest = system.metric == .power && !system.powerUsesWatts ? "high" : "peak"
+        return history.peak.map { "5 min \(highest) \(system.quantity($0, for: system.metric).text)" } ?? ""
     }
 }
 
@@ -256,7 +259,7 @@ private struct HistoryBars: View {
             .frame(maxHeight: .infinity, alignment: .bottom)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                if case .active(let at) = phase {
+                if case .active(let at) = phase, proxy.size.width > 0 {
                     pointed = min(max(Int(at.x / proxy.size.width * Double(history.slots.count)), 0), newest)
                 } else {
                     pointed = nil

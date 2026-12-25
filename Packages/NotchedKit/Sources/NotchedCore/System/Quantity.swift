@@ -34,9 +34,13 @@ public struct Quantity: Equatable, Sendable {
         return kilobytes < 1 ? Quantity(whole: 0, "KB/s") : scaled(kilobytes, by: 1000, ["KB/s", "MB/s", "GB/s"])
     }
 
-    /// "2h 19m", "45m".
+    /// "2h 19m", "2h", "45m".
     public static func duration(minutes: Int) -> String {
-        minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
+        switch (minutes / 60, minutes % 60) {
+        case (0, let minutes): "\(minutes)m"
+        case (let hours, 0): "\(hours)h"
+        case (let hours, let minutes): "\(hours)h \(minutes)m"
+        }
     }
 
     private static func scaled(_ number: Double, by base: Double, _ units: [String]) -> Quantity {
