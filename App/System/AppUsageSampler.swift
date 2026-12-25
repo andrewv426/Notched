@@ -1,6 +1,6 @@
 import NotchedCore
 
-/// Reads processes only while the state asks, which is while a by-app view shows.
+/// Reads processes only while the state asks, which is while the Status page shows.
 @MainActor
 final class AppUsageSampler {
     private let reader = AppUsageReader()
@@ -22,7 +22,7 @@ final class AppUsageSampler {
         reading = Task { [reader, deliver] in
             // a second reading soon, so rates do not keep the view waiting. memory is no rate, and
             // its reading is the costly one
-            var wait = Duration.seconds(metric == .memory ? 10 : 1)
+            var wait = Duration.seconds(metric == .memory ? 5 : 1)
             while !Task.isCancelled {
                 let now = await reader.read(metric)
                 guard !Task.isCancelled else { return }
@@ -30,7 +30,7 @@ final class AppUsageSampler {
                 // app sizes do not move while anyone looks
                 if metric == .storage { return }
                 try? await Task.sleep(for: wait, tolerance: wait / 5)
-                wait = .seconds(metric == .memory ? 10 : 2)
+                wait = .seconds(5)
             }
         }
     }

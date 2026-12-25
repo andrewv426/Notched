@@ -718,22 +718,21 @@ enum SelfTest {
 
         // MARK: Who is using it
 
-        check(state.usageRequest == nil, "no processes are read before the by-app view opens")
         for (number, metric) in zip(26..., state.system.metrics) {
             controller.send(.showMetric(metric))
-            controller.send(.showUsage(true))
-            check(state.usageRequest == metric, "the by-app view asks for the \(metric) apps")
+            check(state.usageRequest == metric, "the Status page asks for the \(metric) apps before the by-app view opens")
             let start = Instant.now
             for step in 0...1 {
                 controller.send(.usage(made(metric, step: Double(step))), at: start.advanced(by: .seconds(2 * step)))
             }
-            check(state.system.usage?.rows?.first?.name == "Dia", "and ranks them, got \(state.system.usage?.rows?.map(\.name) ?? [])")
+            controller.send(.showUsage(true))
+            check(state.system.usage?.rows?.first?.name == "Dia", "so the view opens on figures, and ranks them, got \(state.system.usage?.rows?.map(\.name) ?? [])")
             await pause(0.8)
             _ = snapshot("\(number)-apps-\(metric)")
             controller.send(.showUsage(false))
-            check(state.usageRequest == nil, "going back stops the reading")
         }
         controller.send(.pointerDown(farAway))
+        check(state.usageRequest == nil, "closing the notch stops the reading of processes")
         check(state.statusPace == .background, "closing the notch slows the readings down")
 
         let real = await SystemReader().read(detailed: true)
