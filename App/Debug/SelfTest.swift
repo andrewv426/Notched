@@ -478,6 +478,26 @@ enum SelfTest {
         // blocks (on Notched, a lock, the network), not a slow spawn.
         check(timings.count == 30 && median < 50, "a hook costs the agent under 50 ms (median \(Int(median)) ms)")
 
+        // A folder macOS guards, such as Documents, holds whoever reads it until the user has answered.
+        let guarded = output.appendingPathComponent("guarded-inbox", isDirectory: true)
+        let now = Date().timeIntervalSince1970
+        do {
+            try FileManager.default.createDirectory(at: guarded, withIntermediateDirectories: true)
+            try JSONEncoder().encode(AgentRecord(tool: .claude, session: "guarded", cwd: output.path, status: .working,
+                                                 toolName: nil, since: now, updated: now, ended: false, pid: nil, pidStart: nil, host: nil))
+                .write(to: guarded.appendingPathComponent("claude-guarded.json"))
+        } catch { check(false, "write the guarded record: \(error.localizedDescription)") }
+        var heard: [AgentSession] = []
+        let waiting = AgentInbox(directory: guarded, readBranch: { _ in
+            Thread.sleep(forTimeInterval: 1)
+            return "late-answer"
+        }, send: { heard = $0 })
+        let asked = Date()
+        waiting.start()
+        check(heard.count == 1 && Date().timeIntervalSince(asked) < 0.5,
+              "a folder that keeps its reader waiting holds up neither the notch nor the agent's row")
+        check(await waitFor { heard.first?.branch == "late-answer" }, "the branch follows when the folder answers")
+
         for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
             try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
         }
