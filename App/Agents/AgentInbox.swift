@@ -9,14 +9,22 @@ import os
 @MainActor
 final class AgentInbox {
     let directory: URL
+    private let readBranch: @Sendable (String) -> String?
     private let send: @MainActor ([AgentSession]) -> Void
     private var directoryWatch: DispatchSourceFileSystemObject?
     private var exitWatches: [Int32: DispatchSourceProcess] = [:]
     private var pending = false
+    /// The working directories of the last snapshot, and the branch each was on when last read.
+    private var folders: Set<String> = []
+    private var branches: [String: String] = [:]
+    private var isReadingBranches = false
     private static let log = Logger(subsystem: "app.notched.Notched", category: "agents")
 
-    init(directory: URL, send: @escaping @MainActor ([AgentSession]) -> Void) {
+    /// Only a test passes its own `readBranch`, to keep a reader waiting.
+    init(directory: URL, readBranch: @escaping @Sendable (String) -> String? = AgentInbox.branch,
+         send: @escaping @MainActor ([AgentSession]) -> Void) {
         self.directory = directory
+        self.readBranch = readBranch
         self.send = send
     }
 
@@ -57,6 +65,7 @@ final class AgentInbox {
         let now = Instant.now
         var sessions: [AgentSession] = []
         var running: Set<Int32> = []
+        folders = []
         for name in names where name.hasSuffix(".json") && !name.hasPrefix(".") {
             let file = directory.appendingPathComponent(name)
             guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
@@ -73,11 +82,33 @@ final class AgentInbox {
                 continue
             }
             if liveness == .alive, let pid = record.pid { running.insert(pid) }
+            if let cwd = record.cwd { folders.insert(cwd) }
             sessions.append(AgentSession(record: record, liveness: liveness, wallNow: wallNow, now: now,
-                                         branch: Self.branch(in: record.cwd)))
+                                         branch: record.cwd.flatMap { branches[$0] }))
         }
         watchExits(of: running)
         send(sessions)
+        readBranches()
+    }
+
+    /// Reads the branches off the main thread, and scans again if one has changed. In a folder macOS
+    /// guards, such as Documents, the first read waits until the user has answered its question.
+    /// One read runs at a time, so a waiting one does not collect others behind it.
+    private func readBranches() {
+        guard !isReadingBranches else { return }
+        isReadingBranches = true
+        let folders = folders, readBranch = readBranch
+        Task {
+            let found = await withCheckedContinuation { found in
+                DispatchQueue.global(qos: .utility).async {
+                    found.resume(returning: folders.reduce(into: [:]) { $0[$1] = readBranch($1) })
+                }
+            }
+            isReadingBranches = false
+            guard found != branches || folders != self.folders else { return }
+            branches = found
+            scan()
+        }
     }
 
     private static func liveness(of record: AgentRecord) -> Liveness {
@@ -85,8 +116,7 @@ final class AgentInbox {
         return AgentProcess.isRunning(pid: pid, start: start) ? .alive : .exited
     }
 
-    private static func branch(in cwd: String?) -> String? {
-        guard let cwd else { return nil }
+    nonisolated static func branch(in cwd: String) -> String? {
         var folder = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
         while folder.path != "/" {
             var git = folder.appendingPathComponent(".git")
