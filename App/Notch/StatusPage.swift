@@ -144,7 +144,7 @@ struct StatusPage: View {
                     .foregroundStyle(Palette.ink)
                 }
                 .font(.label(11).monospacedDigit())
-                .contentTransition(.numericText())
+                .contentTransition(.opacity)
                 .lineLimit(1)
                 chart.frame(height: 40)
             }
@@ -158,7 +158,7 @@ struct StatusPage: View {
                         Text(fact.value)
                             .font(.label(12).monospacedDigit())
                             .foregroundStyle(fact.isWarning ? Palette.accent : Palette.ink)
-                            .contentTransition(.numericText())
+                            .contentTransition(.opacity)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .combine)
@@ -192,7 +192,7 @@ struct StatusPage: View {
                 Text(figure?.value ?? "–")
                     .font(.figure(20))
                     .foregroundStyle(selected ? Palette.ink : Palette.secondary)
-                    .contentTransition(.numericText())
+                    .contentTransition(.opacity)
                 Text(figure?.unit ?? "").font(.label(10)).foregroundStyle(Palette.tertiary)
             }
             .lineLimit(1)
