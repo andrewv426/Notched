@@ -313,8 +313,9 @@ public struct NotchState: Equatable, Sendable {
         [.timer] + (media.nowPlaying == nil ? [] : [.music]) + (agents.visible.isEmpty ? [] : [.agents]) + [.status]
     }
 
-    /// The metric whose apps to keep reading. Nil, which is nearly always, reads none.
-    public var usageRequest: StatusMetric? { system.usage?.metric }
+    /// The metric whose apps to keep reading: the picked one from the moment the Status page shows, so
+    /// its by-app view opens on figures. Nil, which is nearly always, reads none.
+    public var usageRequest: StatusMetric? { statusPace == .live ? system.metric : nil }
 
     /// How often to read the Mac's counters.
     public var statusPace: StatusPace { surface.isOpen && page == .status ? .live : .background }

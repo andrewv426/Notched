@@ -79,14 +79,19 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
         #expect(s.system.usage?.unsized == 1)
     }
 
-    @Test func sleepStartsTheRatesOver() {
+    @Test func aLongGapKeepsTheRowsUntilThereIsANewRate() {
         var s = browsing(.cpu)
         s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 1)]), at: secs(1))
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 2)]), at: secs(3))
+        #expect(s.system.usage?.rows?.map(\.value) == [0.5])
+        // asleep or closed in between: an average over the hour says nothing about now
         s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 3_000)]), at: secs(3_600))
-        #expect(s.system.usage?.rows == nil)
+        #expect(s.system.usage?.rows?.map(\.value) == [0.5])
+        s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 3_001)]), at: secs(3_604))
+        #expect(s.system.usage?.rows?.map(\.value) == [0.25])
     }
 
-    @Test func aLateReadingOfAnotherMetricIsDropped() {
+    @Test func aLateReadingOfAnotherMetricDoesNotShow() {
         var s = browsing(.memory)
         s.reduce(processes(.cpu, [ProcessUsage(pid: 1, app: "A", cpu: 1)]), at: secs(1))
         #expect(s.system.usage?.rows == nil)
@@ -95,14 +100,15 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
 
 /// Processes are read only while this says so.
 @Suite struct AppUsageRequests {
-    @Test func onlyTheOpenViewAsks() {
+    @Test func theStatusPageAsksForThePickedMetric() {
         var s = NotchState(geometry: geometry, now: t0)
-        s.reduce(.showUsage(true), at: t0)
         #expect(s.usageRequest == nil)
-        s = browsing(.memory)
-        #expect(s.usageRequest == .memory)
-        s.reduce(.showUsage(false), at: t0)
+        s.reduce(.pointerDown(CGPoint(x: 756, y: 970)), at: t0)
         #expect(s.usageRequest == nil)
+        s.reduce(.showPage(.status), at: t0)
+        #expect(s.usageRequest == .cpu)
+        s.reduce(.showMetric(.memory), at: t0)
+        #expect(s.usageRequest == .memory && s.system.usage == nil)
     }
 
     @Test func leavingThePageOrTheNotchStops() {
@@ -112,6 +118,26 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
         s = browsing(.cpu)
         s.reduce(.pointerDown(CGPoint(x: 100, y: 100)), at: t0)
         #expect(s.usageRequest == nil)
+    }
+
+    @Test func theViewOpensOnWhatWasReadBefore() {
+        var s = browsing(.memory)
+        s.reduce(.showUsage(false), at: t0)
+        s.reduce(processes(.memory, [ProcessUsage(pid: 1, app: "A", memory: 100)]), at: secs(1))
+        #expect(s.system.usage == nil)
+        s.reduce(.showUsage(true), at: secs(2))
+        #expect(s.system.usage?.rows?.map(\.name) == ["A"])
+        // another metric has its own rows, and the first ones are still there after it and after closing
+        s.reduce(.showMetric(.network), at: secs(3))
+        s.reduce(.showUsage(true), at: secs(3))
+        #expect(s.system.usage?.metric == .network && s.system.usage?.rows == nil)
+        s.reduce(.pointerDown(CGPoint(x: 100, y: 100)), at: secs(4))
+        #expect(s.system.usage == nil)
+        s.reduce(.pointerDown(CGPoint(x: 756, y: 970)), at: secs(5))
+        s.reduce(.showPage(.status), at: secs(5))
+        s.reduce(.showMetric(.memory), at: secs(5))
+        s.reduce(.showUsage(true), at: secs(5))
+        #expect(s.system.usage?.rows?.map(\.name) == ["A"])
     }
 }
 

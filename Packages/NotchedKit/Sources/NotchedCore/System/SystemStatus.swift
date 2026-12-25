@@ -67,8 +67,10 @@ public struct SystemStatus: Equatable, Sendable {
     public private(set) var upload: Double?
     public private(set) var battery: Battery?
     public private(set) var details = SystemDetails()
-    /// Who is using the picked metric, while that view shows.
-    public private(set) var usage: AppUsageBoard?
+    /// Whether the by-app view of the picked metric shows.
+    private var showsUsage = false
+    /// The last board of each metric that has been read. Kept, so the view opens on figures.
+    private var boards: [StatusMetric: AppUsageBoard] = [:]
 
     /// Whether Power's figure and history are watts. Without a watt sensor they are the battery's charge.
     public var powerUsesWatts: Bool { watts != nil || battery == nil }
@@ -93,20 +95,15 @@ public struct SystemStatus: Equatable, Sendable {
     // MARK: Changes, called only by `NotchState.reduce`
 
     mutating func show(_ metric: StatusMetric) {
-        if metrics.contains(metric) { self.metric = metric }
-        if usage?.metric != self.metric { usage = nil }
+        guard metrics.contains(metric), metric != self.metric else { return }
+        self.metric = metric
+        showsUsage = false
     }
 
-    mutating func showUsage(_ shows: Bool) {
-        if !shows {
-            usage = nil
-        } else if usage == nil {
-            usage = AppUsageBoard(metric: metric)
-        }
-    }
+    mutating func showUsage(_ shows: Bool) { showsUsage = shows }
 
     mutating func report(_ reading: UsageReading, at now: Instant) {
-        usage?.report(reading, at: now)
+        boards[reading.metric, default: AppUsageBoard(metric: reading.metric)].report(reading, at: now)
     }
 
     mutating func report(_ reading: SystemReading, at now: Instant) {
@@ -131,7 +128,7 @@ public struct SystemStatus: Equatable, Sendable {
         }
         if !metrics.contains(metric) {
             metric = .cpu
-            usage = nil
+            showsUsage = false
         }
         let slot = Int(started.duration(to: now).seconds / SystemHistory.slot.seconds)
         let values: [StatusMetric: Double?] = [.cpu: cpu, .memory: memory?.usedShare, .power: watts, .network: traffic]
@@ -174,6 +171,11 @@ public struct SystemStatus: Equatable, Sendable {
     /// The metrics this Mac has. Power needs a sensor or a battery.
     public var metrics: [StatusMetric] {
         StatusMetric.allCases.filter { $0 != .power || watts != nil || battery != nil }
+    }
+
+    /// Who is using the picked metric, while that view shows.
+    public var usage: AppUsageBoard? {
+        showsUsage ? boards[metric] ?? AppUsageBoard(metric: metric) : nil
     }
 
     /// Down and up together, in bytes per second.

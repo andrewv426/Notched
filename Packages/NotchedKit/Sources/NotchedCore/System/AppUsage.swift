@@ -75,8 +75,8 @@ public struct AppUsage: Equatable, Identifiable, Sendable {
     public var id: String { name }
 }
 
-/// The by-app view of one metric. It exists only while the view shows, which is what keeps the shell
-/// from reading processes at any other time.
+/// The by-app view of one metric. It outlives the view, so opening it again shows the last rows until
+/// the next reading.
 public struct AppUsageBoard: Equatable, Sendable {
     public let metric: StatusMetric
     /// Largest first. Nil until there is something to say: rates need two readings.
@@ -93,7 +93,6 @@ public struct AppUsageBoard: Equatable, Sendable {
     init(metric: StatusMetric) { self.metric = metric }
 
     mutating func report(_ reading: UsageReading, at now: Instant) {
-        guard reading.metric == metric else { return }
         switch reading.content {
         case .apps(let apps):
             unsized = apps.count { $0.bytes == nil }
@@ -110,10 +109,14 @@ public struct AppUsageBoard: Equatable, Sendable {
             }
             let before = last?.processes ?? [:]
             last = (Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { _, new in new }), now)
-            // with nothing to compare against, every process would look new
-            guard metric == .memory || (seconds != nil && !before.isEmpty) else {
-                rows = nil
-                return
+            if metric != .memory {
+                // the first look, or the first in a while: the rows wait for the next one
+                guard seconds != nil else { return }
+                // with nothing to compare against, every process would look new
+                guard !before.isEmpty else {
+                    rows = nil
+                    return
+                }
             }
             var apps: [String: AppUsage] = [:]
             for process in processes {

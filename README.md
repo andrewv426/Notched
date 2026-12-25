@@ -23,7 +23,7 @@ Notched reads what is playing through [mediaremote-adapter](https://github.com/u
 
 The Status page also needs no permission. It reads the kernel's own counters: every second while the page shows, every five seconds otherwise. The watts come from the system management controller, which Apple does not document; a Mac without that sensor shows its battery there, and one without a battery either has no Power figure.
 
-The by-app list is read only while it shows. Some of it is narrower than the figure above it: power by app is processor energy for your own processes, not the screen, GPU or radios, and storage by app is the size of the app itself, not its documents or caches. CPU leaves out the kernel and processes that have just quit.
+The by-app list is read every five seconds, only while the Status page shows, so it is ready when you open it. Some of it is narrower than the figure above it: power by app is processor energy for your own processes, not the screen, GPU or radios, and storage by app is the size of the app itself, not its documents or caches. CPU leaves out the kernel and processes that have just quit.
 
 ## Show coding agents
 
