@@ -55,11 +55,17 @@ enum SelfTest {
             view.cacheDisplay(in: view.bounds, to: rep)
             return rep.cgImage.flatMap(Pixels.init)
         }
-        /// How many different pictures the panel shows over most of a second.
+        /// How many different pictures the panel shows over most of a second. Drawn from the layers as
+        /// they are at that moment: `render` leaves out what the window server animates.
         func frames() async -> Int {
             var seen = Set<[UInt8]>()
             for _ in 0..<5 {
-                if let frame = render() { seen.insert(frame.bytes) }
+                if let view = controller.panel?.contentView, let layer = view.layer?.presentation(),
+                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds),
+                   let context = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
+                    layer.render(in: context)
+                    if let frame = rep.cgImage.flatMap(Pixels.init) { seen.insert(frame.bytes) }
+                }
                 await pause(0.17)
             }
             return seen.count
