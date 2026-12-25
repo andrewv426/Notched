@@ -192,7 +192,7 @@ private struct TimerDial: View {
 
     var body: some View {
         if done {
-            Dial(fraction: 1, size: size, done: true).background(Knock())
+            Dial(fraction: 1, size: size, done: true).background(Knock(size: size))
         } else {
             ClockText(countdown: countdown) { now in
                 Dial(fraction: 1 - countdown.fractionRemaining(at: now), size: size)
@@ -235,7 +235,7 @@ private struct AgentWing: View {
             if part != .working, let first = agents.attention.first ?? review.first {
                 let calling = !agents.attention.isEmpty
                 count(review.count, "to review", color: calling && first.status.wantsUser ? Palette.accent : Palette.ink) {
-                    GlyphIcon(first.status.glyph, size: 13, pen: 1.9).background { if calling { Knock() } }
+                    GlyphIcon(first.status.glyph, size: 13, pen: 1.9).background { if calling { Knock(size: 13) } }
                 }
             } else if part == .review, let one = working.first {
                 AgentMark(tool: one.id.tool, size: 13).foregroundStyle(Palette.tertiary)
@@ -254,23 +254,6 @@ private struct AgentWing: View {
         .foregroundStyle(color)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(n) \(label)")
-    }
-}
-
-/// One slow ring outwards, then a rest: something is waiting.
-struct Knock: View {
-    @State private var out = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Circle()
-            .stroke(Palette.accent, lineWidth: 1.5)
-            .scaleEffect(out ? 1.9 : 0.7)
-            .opacity(out ? 0 : 0.8)
-            .onAppear {
-                guard !reduceMotion else { return out = true }
-                withAnimation(.easeOut(duration: 1.3).delay(0.9).repeatForever(autoreverses: false)) { out = true }
-            }
     }
 }
 

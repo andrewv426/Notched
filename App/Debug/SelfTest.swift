@@ -57,14 +57,14 @@ enum SelfTest {
         }
         /// How many different pictures the panel shows over most of a second. Drawn from the layers as
         /// they are at that moment: `render` leaves out what the window server animates.
-        func frames() async -> Int {
-            var seen = Set<[UInt8]>()
+        func frames(_ part: (Pixels) -> AnyHashable = { $0.bytes }) async -> Int {
+            var seen = Set<AnyHashable>()
             for _ in 0..<5 {
                 if let view = controller.panel?.contentView, let layer = view.layer?.presentation(),
                    let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds),
                    let context = NSGraphicsContext(bitmapImageRep: rep)?.cgContext {
                     layer.render(in: context)
-                    if let frame = rep.cgImage.flatMap(Pixels.init) { seen.insert(frame.bytes) }
+                    if let frame = rep.cgImage.flatMap(Pixels.init) { seen.insert(part(frame)) }
                 }
                 await pause(0.17)
             }
@@ -307,6 +307,11 @@ enum SelfTest {
             check(pixels.share(of: accent, tolerance: 40) > 0.0002, "the callout is in the accent")
         }
 
+        // only the accent, since the dial beside it turns. the ring rests for most of a second between knocks
+        var knocks = false
+        for _ in 0..<3 where !knocks { knocks = await frames { $0.share(of: accent, tolerance: 60) } > 1 }
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        check(knocks != still, still ? "under Reduce Motion no ring moves" : "a ring keeps going out while an agent waits")
         await measureCPU("an agent waiting")
         controller.send(.pointerDown(onNotch))
         check(state.layout == .expanded && state.page == .agents, "clicking the calling notch opens the Agents page")
