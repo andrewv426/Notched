@@ -51,9 +51,9 @@ enum SelfTest {
         }
         /// How many different pictures the panel shows over most of a second.
         func frames() async -> Int {
-            var seen = Set<Data>()
+            var seen = Set<[UInt8]>()
             for _ in 0..<5 {
-                if let frame = try? render()?.png() { seen.insert(frame) }
+                if let frame = render() { seen.insert(frame.bytes) }
                 await pause(0.17)
             }
             return seen.count
@@ -780,7 +780,7 @@ private struct Pixels {
 
     let width: Int
     let height: Int
-    private let bytes: [UInt8]
+    let bytes: [UInt8]
     private let image: CGImage
 
     init?(_ source: CGImage) {
