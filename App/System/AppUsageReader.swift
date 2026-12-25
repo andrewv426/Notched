@@ -26,30 +26,30 @@ actor AppUsageReader {
     }
 
     private func processorTimes() async -> [ProcessUsage] {
-        ProcessText.ps(await Self.output("/bin/ps", "-Axwwo", "pid=,time=,comm=")).map {
-            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.command), cpu: $0.cpu)
+        ProcessText.ps(await Self.output("/bin/ps", "-Axo", "pid=,time=")).compactMap { row in
+            Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, cpu: row.cpu) }
         }
     }
 
     /// Footprints, the figure Activity Monitor calls Memory. The kernel gives an app only its own
     /// user's; `top` has everyone's, and costs most of a second of processor time a run.
     private func footprints() async -> [ProcessUsage] {
-        ProcessText.top(await Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).map {
-            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: $0.pid == 0 ? "kernel_task" : "pid \($0.pid)"), memory: $0.footprint)
+        ProcessText.top(await Self.output("/usr/bin/top", "-l", "1", "-stats", "pid,mem")).compactMap { row in
+            Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, memory: row.footprint) }
         }
     }
 
     /// Nil for another user's process. A virtual machine counts no energy.
     private func energy(_ pid: Int32) -> ProcessUsage? {
-        guard let usage = Self.rusage(pid) else { return nil }
-        return ProcessUsage(pid: pid, app: Self.app(of: pid, else: "pid \(pid)"), energy: Double(usage.ri_energy_nj) / 1e9)
+        guard let usage = Self.rusage(pid), let app = Self.app(of: pid) else { return nil }
+        return ProcessUsage(pid: pid, app: app, energy: Double(usage.ri_energy_nj) / 1e9)
     }
 
     /// Traffic off this Mac only: `external` leaves out loopback. `nettop` can measure a
     /// rate itself (`-d`), but spends a whole core doing it.
     private func traffic() async -> [ProcessUsage] {
-        ProcessText.nettop(await Self.output("/usr/bin/nettop", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).map {
-            ProcessUsage(pid: $0.pid, app: Self.app(of: $0.pid, else: "pid \($0.pid)"), connections: $0.connections)
+        ProcessText.nettop(await Self.output("/usr/bin/nettop", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).compactMap { row in
+            Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, connections: row.connections) }
         }
     }
 
@@ -67,9 +67,12 @@ actor AppUsageReader {
         }
     }
 
-    private static func app(of pid: Int32, else fallback: String) -> String {
+    /// Nil once the process has quit.
+    private static func app(of pid: Int32) -> String? {
+        if pid == 0 { return ProcessText.system } // the kernel has no path
+        guard let path = path(pid) else { return nil }
         let owner = responsible.map { $0(pid) }.flatMap { $0 > 0 && $0 != pid ? $0 : nil }
-        return ProcessText.app(of: path(pid) ?? fallback, responsible: owner.flatMap(path))
+        return ProcessText.app(of: path, responsible: owner.flatMap(Self.path))
     }
 
     private static func path(_ pid: Int32) -> String? {

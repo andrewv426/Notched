@@ -646,7 +646,7 @@ enum SelfTest {
             for step in 0...1 {
                 controller.send(.usage(made(metric, step: Double(step))), at: start.advanced(by: .seconds(2 * step)))
             }
-            check(state.system.usage?.rows?.first?.name == "Browser", "and ranks them, got \(state.system.usage?.rows?.map(\.name) ?? [])")
+            check(state.system.usage?.rows?.first?.name == "Dia", "and ranks them, got \(state.system.usage?.rows?.map(\.name) ?? [])")
             await pause(0.8)
             _ = snapshot("\(number)-apps-\(metric)")
             controller.send(.showUsage(false))
@@ -686,7 +686,7 @@ enum SelfTest {
         if case .processes(let own) = await reader.read(.memory).content {
             check(own.contains { $0.pid == ProcessInfo.processInfo.processIdentifier && $0.app == "Notched" && ($0.memory ?? 0) > 1e6 },
                   "and files this app under its own name, with its footprint")
-            check(own.contains { $0.app == "WindowServer" }, "and sees the footprint of another user's process")
+            check(own.contains { $0.pid == 1 && $0.app == "macOS" && ($0.memory ?? 0) > 0 }, "and root's launchd under macOS")
         }
 
         // MARK: Screens
@@ -708,11 +708,11 @@ enum SelfTest {
         finish(log: log, passed: passed, failed: failed, skipped: skipped, output: output)
     }
 
-    /// Made-up apps, so the pictures hold nothing from this Mac and the ranking is known.
+    /// Made-up figures, so the pictures hold nothing from this Mac and the ranking is known.
     private static func made(_ metric: StatusMetric, step: Double) -> UsageReading {
-        let apps = ["Browser", "Editor", "Music", "Chat", "Mail", "Terminal", "Notes", "Sync"]
+        let apps = ["Dia", "T3 Code", "macOS", "Spotify", "yt-rust", "Discord", "Notes", "Finder"]
         if metric == .storage {
-            return UsageReading(metric: metric, content: .apps(apps.enumerated().map {
+            return UsageReading(metric: metric, content: .apps(apps.filter { $0 != "macOS" }.enumerated().map {
                 InstalledApp(name: $1, bytes: 9e9 / Double($0 + 1))
             } + [InstalledApp(name: "New", bytes: nil)]))
         }

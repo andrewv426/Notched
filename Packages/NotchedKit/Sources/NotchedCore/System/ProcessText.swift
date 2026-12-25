@@ -1,18 +1,12 @@
 /// The tools macOS ships that see what an app may not: `ps`, `top` and `nettop` report every
 /// process, root's included. Only their text is read here.
 public enum ProcessText {
-    public struct Row: Equatable, Sendable {
-        public let pid: Int32
-        public let cpu: Double
-        public let command: String
-    }
-
-    /// `ps -Axwwo pid=,time=,comm=`: the time as `[[days-]hours:]minutes:seconds`.
-    public static func ps(_ output: String) -> [Row] {
+    /// `ps -Axo pid=,time=`: the time as `[[days-]hours:]minutes:seconds`.
+    public static func ps(_ output: String) -> [(pid: Int32, cpu: Double)] {
         output.split(separator: "\n").compactMap { line in
-            let fields = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
-            guard fields.count == 3, let pid = Int32(fields[0]), let cpu = seconds(fields[1]) else { return nil }
-            return Row(pid: pid, cpu: cpu, command: String(fields[2].drop { $0 == " " }))
+            let fields = line.split(separator: " ")
+            guard fields.count == 2, let pid = Int32(fields[0]), let cpu = seconds(fields[1]) else { return nil }
+            return (pid, cpu)
         }
     }
 
@@ -62,12 +56,23 @@ public enum ProcessText {
 
     /// The app a process counts toward. A program inside a bundle is that app, its outermost one, so
     /// helpers fold in and an app opened from a terminal stays itself. A loose program (a WebKit
-    /// service, a compiler) counts toward the app `responsible` for it, and failing that is itself.
+    /// service, a compiler) counts toward the app `responsible` for it. What is left is macOS's own, as
+    /// one, or a program nobody opened from an app, under its own name.
     public static func app(of path: String, responsible: String? = nil) -> String {
         func bundle(_ path: String) -> String? {
-            path.split(separator: "/").first { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+            isSystem(path) ? nil : path.split(separator: "/").first { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
         }
-        let owner = responsible ?? path
-        return bundle(path) ?? bundle(owner) ?? owner.split(separator: "/").last.map(String.init) ?? owner
+        if let app = bundle(path) ?? responsible.flatMap(bundle) { return app }
+        let owner = responsible.flatMap { isSystem($0) ? nil : $0 } ?? path
+        return isSystem(owner) ? system : owner.split(separator: "/").last.map(String.init) ?? owner
+    }
+
+    /// The name everything that is part of macOS goes under.
+    public static let system = "macOS"
+
+    /// Daemons, agents and the Dock, but not the apps macOS comes with.
+    private static func isSystem(_ path: String) -> Bool {
+        ["/System/", "/usr/", "/bin/", "/sbin/", "/Library/Apple/"].contains { path.hasPrefix($0) }
+            && !["/usr/local/", "/Applications/", "/Finder.app/"].contains { path.contains($0) }
     }
 }

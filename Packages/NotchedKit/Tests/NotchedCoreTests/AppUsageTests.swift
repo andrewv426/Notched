@@ -118,13 +118,12 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
 @Suite struct ProcessTools {
     @Test func psTimesMayPassAnHourAndADay() {
         let rows = ProcessText.ps("""
-            409 180:41.90 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer
-             77 1-02:03:04.50 /Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)
+            409 180:41.90
+             77 1-02:03:04.50
           nonsense
         """)
         #expect(rows.map(\.pid) == [409, 77])
         #expect(rows.map(\.cpu) == [10_841.9, 93_784.5])
-        #expect(rows.last?.command == "/Applications/T3 Code (Beta).app/Contents/MacOS/T3 Code (Beta)")
     }
 
     @Test func topSizesCarryUnitsAndChangeMarks() {
@@ -149,10 +148,25 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
 
     @Test func aHelperBelongsToTheOutermostApp() {
         #expect(ProcessText.app(of: "/Applications/A B.app/Contents/Frameworks/A Helper.app/Contents/MacOS/A Helper") == "A B")
-        #expect(ProcessText.app(of: "/usr/libexec/syslogd") == "syslogd")
+        #expect(ProcessText.app(of: "/opt/homebrew/bin/node") == "node")
         let terminal = "/Applications/Term.app/Contents/MacOS/Term"
         #expect(ProcessText.app(of: "/usr/bin/swift", responsible: terminal) == "Term")
         #expect(ProcessText.app(of: "/Applications/Opened.app/Contents/MacOS/Opened", responsible: terminal) == "Opened")
-        #expect(ProcessText.app(of: "/usr/libexec/worker", responsible: "/usr/sbin/daemon") == "daemon")
+        #expect(ProcessText.app(of: "/usr/libexec/worker", responsible: "/opt/bin/daemon") == "daemon")
+    }
+
+    @Test(arguments: [
+        ("/usr/libexec/syslogd", "macOS"),
+        ("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock", "macOS"),
+        ("/System/Library/PrivateFrameworks/IMCore.framework/imagent.app/Contents/MacOS/imagent", "macOS"),
+        ("/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", "Finder"),
+        ("/System/Applications/Notes.app/Contents/MacOS/Notes", "Notes"),
+        ("/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari", "Safari"),
+        ("/usr/local/bin/tool", "tool"),
+    ])
+    func theMacsOwnProcessesAreOneRowAndItsAppsAreNot(path: String, name: String) {
+        #expect(ProcessText.app(of: path) == name)
+        // launched by one of them, a program is still itself
+        #expect(ProcessText.app(of: "/opt/bin/tool", responsible: "/usr/libexec/syslogd") == "tool")
     }
 }
