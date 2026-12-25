@@ -24,11 +24,11 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     /// The session that started this one, for a subagent, and what it is called.
     public let parent: AgentSessionID?
     public let name: String?
-    public let since: Instant
+    public internal(set) var since: Instant
     /// The record's wall-clock `since`. It identifies the current status exactly, where `since` is
     /// re-derived on every read and moves by microseconds.
-    let stamp: Double
-    let lastHeard: Instant
+    var stamp: Double
+    var lastHeard: Instant
     let liveness: Liveness
 
     /// Converts wall-clock seconds to instants on this process's clock, so the domain keeps one clock.
@@ -93,8 +93,9 @@ public struct AgentEntry: Equatable, Sendable, Identifiable {
 
 /// The agents part of `NotchState`. The inbox's latest snapshot, plus what the user has dismissed.
 ///
-/// A subagent is listed only under its parent, never as a session of its own, and leaves with it. Its
-/// finished turn calls for nothing; its permission or question does, as its parent's would.
+/// A subagent is listed only under its parent, never as a session of its own, and leaves with it.
+/// While a subagent is still running, a finished parent turn stays at work until the last one finishes.
+/// A subagent's finished turn calls for nothing; its permission or question does, as its parent's would.
 /// A done, failed or needs-input status needs attention until the user dismisses it: its row's
 /// clear button, Clear on the Completed group, or clicking the row. Opening the notch dismisses
 /// nothing. A dismissed finished turn leaves the list. A dismissed needs-input status stays in the
@@ -117,6 +118,7 @@ public struct AgentBoard: Equatable, Sendable {
     let launchedAt: Instant
 
     struct Mark: Equatable, Sendable {
+        let status: AgentStatus
         let stamp: Double
         var notice: Notice
     }
@@ -137,24 +139,47 @@ public struct AgentBoard: Equatable, Sendable {
     mutating func replace(with snapshot: [AgentSession]) {
         // Claude Code announces a subagent's permission prompt a second time under the parent, naming
         // neither the subagent nor the command. The subagent's row already asks.
-        let asking = Set(snapshot.filter { $0.status == .permission }.compactMap(\.parent))
+        let asking = Set(snapshot.filter { $0.status == .permission && $0.liveness != .exited }.compactMap(\.parent))
+        let childrenByParent = Dictionary(grouping: snapshot.filter { $0.parent != nil && $0.liveness != .exited }) { $0.parent! }
         sessions = snapshot.map { session in
             var s = session
             if s.status == .permission, s.toolDetail == nil, asking.contains(s.id) { s.status = .working }
+            if s.parent == nil, s.liveness != .exited, let children = childrenByParent[s.id] {
+                if let heard = children.map(\.lastHeard).max(), heard > s.lastHeard { s.lastHeard = heard }
+                if s.status == .done {
+                    let active = children.filter { !$0.status.isFinished }
+                    if let earliest = active.min(by: { $0.stamp < $1.stamp }) {
+                        // background subagents outlive the parent's turn
+                        s.status = .working
+                        if earliest.stamp < s.stamp {
+                            s.since = earliest.since
+                            s.stamp = earliest.stamp
+                        }
+                    } else if let latest = children.max(by: { $0.stamp < $1.stamp }), latest.stamp > s.stamp {
+                        s.since = latest.since
+                        s.stamp = latest.stamp
+                    }
+                }
+            }
             return s
         }
-        expanded.formIntersection(snapshot.map(\.id))
-        let current = Dictionary(snapshot.map { ($0.id, $0.stamp) }, uniquingKeysWith: { a, _ in a })
-        marks = marks.filter { current[$0.key] == $0.value.stamp }
-        for s in snapshot where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
-            marks[s.id] = Mark(stamp: s.stamp, notice: .cleared)
+        expanded.formIntersection(sessions.map(\.id))
+        let current = Dictionary(sessions.map { ($0.id, ($0.status, $0.stamp)) }, uniquingKeysWith: { a, _ in a })
+        marks = marks.filter {
+            guard let (status, stamp) = current[$0.key] else { return false }
+            return status == $0.value.status && stamp == $0.value.stamp
+        }
+        for s in sessions where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
+            marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
         }
     }
 
     /// Clears untracked sessions past `silence`. Idempotent.
     mutating func settle(at now: Instant) {
         for s in sessions where notice(s) != .cleared {
-            if let end = expiry(of: s), now >= end { marks[s.id] = Mark(stamp: s.stamp, notice: .cleared) }
+            if let end = expiry(of: s), now >= end {
+                marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
+            }
         }
     }
 
@@ -162,10 +187,10 @@ public struct AgentBoard: Equatable, Sendable {
     /// subagents, and a needs-input status stops taking the wings. A working session has nothing to dismiss.
     mutating func dismiss(_ id: AgentSessionID) {
         guard let s = listed(id), notice(s) == nil, s.status != .working else { return }
-        marks[s.id] = Mark(stamp: s.stamp, notice: s.status.isFinished ? .cleared : .seen)
+        marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: s.status.isFinished ? .cleared : .seen)
         guard s.status.isFinished else { return }
         for child in subagents(of: s) where child.status.isFinished {
-            marks[child.id] = Mark(stamp: child.stamp, notice: .cleared)
+            marks[child.id] = Mark(status: child.status, stamp: child.stamp, notice: .cleared)
         }
     }
 
@@ -258,7 +283,7 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     private func notice(_ s: AgentSession) -> Notice? {
-        marks[s.id].flatMap { $0.stamp == s.stamp ? $0.notice : nil }
+        marks[s.id].flatMap { $0.status == s.status && $0.stamp == s.stamp ? $0.notice : nil }
     }
 
     private func expiry(of s: AgentSession) -> Instant? {

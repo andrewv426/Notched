@@ -595,12 +595,57 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.agents.attention.isEmpty && s.agents.toReview.isEmpty)
     }
 
-    @Test func clearingASessionTakesItsFinishedSubagentsAndAskingBringsItBack() {
+    @Test func aBackgroundSubagentKeepsItsSessionWorkingUntilItFinishes() {
         var s = launched()
-        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .working)]), at: secs(1))
+        s.reduce(.agents([session("p", .done, since: 10, at: 10), child("a", .done, since: 8),
+                          child("b", .working, since: 5)]), at: secs(10))
+        #expect(s.agents.groups.map(\.kind) == [.working])
+        #expect(entry(s)?.session.status == .working && entry(s)?.session.since == secs(5))
+        #expect(entry(s)?.working == 1)
+        #expect(s.wings == [.agentsBusy(count: 1)])
+        #expect(s.agents.attention.isEmpty && s.agents.toReview.isEmpty)
+
+        // Clear on Completed and clicking the row leave a waiting parent at work.
+        s.reduce(.agentsFinishedCleared, at: secs(11))
+        s.reduce(.agentActivated(id("p")), at: secs(12))
+        #expect(s.agents.visible.map(\.id) == [id("p")])
+
+        // When the last subagent finishes, the session completes at that subagent's finish time.
+        s.reduce(.agents([session("p", .done, since: 10, at: 20), child("a", .done, since: 8),
+                          child("b", .done, since: 20)]), at: secs(20))
+        #expect(s.agents.groups.map(\.kind) == [.completed])
+        #expect(entry(s)?.session.status == .done && entry(s)?.session.since == secs(20))
+        #expect(s.agents.attention.map(\.id) == [id("p")])
+    }
+
+    @Test func aBackgroundSubagentAskingAfterTheParentStoppedCountsOnce() {
+        var s = launched()
+        s.reduce(.agents([session("p", .done, since: 10, at: 15), child("a", .permission, since: 15)]), at: secs(15))
+        #expect(s.agents.groups.map(\.kind) == [.needsYou])
+        #expect(entry(s)?.session.status == .working)
+        #expect(s.agents.attention.map(\.id) == [id("a")] && s.agents.toReview.map(\.id) == [id("a")])
+        s.reduce(.agentDismissed(id("a")), at: secs(16))
+        #expect(s.wings == [.agentsBusy(count: 1)] && s.agents.tone == .permission)
+    }
+
+    @Test func aBackgroundSubagentRunningAcrossLaunchStillPulsesWhenItFinishes() {
+        var s = NotchState(geometry: geometry, now: secs(50))
+        s.reduce(.agents([session("p", .done, since: 10, at: 50), child("a", .working, since: 5)]), at: secs(50))
+        #expect(s.agents.groups.map(\.kind) == [.working])
+        s.reduce(.agents([session("p", .done, since: 10, at: 60), child("a", .done, since: 60)]), at: secs(60))
+        #expect(s.agents.groups.map(\.kind) == [.completed])
+        #expect(s.agents.attention.map(\.id) == [id("p")])
+    }
+
+    @Test func clearingASessionTakesItsFinishedSubagentsAndNewWorkBringsItBack() {
+        var s = launched()
+        s.reduce(.agents([session("p", .done), child("a", .done)]), at: secs(1))
         s.reduce(.agentsFinishedCleared, at: secs(2))
         #expect(s.agents.visible.isEmpty)
-        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .permission, since: 3)]), at: secs(3))
+        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .working, since: 3)]), at: secs(3))
+        #expect(s.agents.groups.map(\.kind) == [.working])
+        #expect(entry(s)?.subagents.map(\.id) == [id("b")])
+        s.reduce(.agents([session("p", .done), child("a", .done), child("b", .permission, since: 4)]), at: secs(4))
         #expect(s.agents.visible.map(\.id) == [id("p")])
         #expect(entry(s)?.subagents.map(\.id) == [id("b")])
     }
