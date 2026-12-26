@@ -5,7 +5,7 @@
 A timer that lives in your MacBook's notch.
 
 - **Click the notch** and it opens into a timer. Pick Focus or Break, set the length, then press play. Move the pointer away and the notch closes by itself.
-- **Set the length** by dragging the tape of minutes, or scrolling over it, anywhere from 1 to 180. Or click a preset: 25, 50 or 90 for a focus, 5, 10 or 15 for a break.
+- **Set the length** by dragging the tape of minutes, or scrolling over it, anywhere from 1 to 180. The tape catches lightly at every fifth minute, and that number grows as it passes the middle. Or click a preset: 25, 50 or 90 for a focus, 5, 10 or 15 for a break.
 - **Glance while it runs.** Closed, the notch grows thin wings: a small dial filling up on the left, the time left on the right.
 - **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
 - **Pomodoro.** A break follows each focus, a fifth as long (10 minutes after a 50, 5 after a 25) unless you set your own. When a phase ends, the next one is already selected, so starting it is one click.

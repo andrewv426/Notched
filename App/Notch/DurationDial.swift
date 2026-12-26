@@ -1,8 +1,10 @@
 import AppKit
+import NotchedCore
 import SwiftUI
 
 /// A tape of minutes that slides under a fixed notch: drag it, or scroll over it with two fingers or
-/// a wheel. The number under the accent is the length.
+/// a wheel. The number under the accent is the length. A finger meets a light detent at every fifth
+/// minute, and the fives grow as they pass under the accent.
 struct DurationDial: View {
     let minutes: Int
     let range: ClosedRange<Int>
@@ -12,9 +14,12 @@ struct DurationDial: View {
     /// The distance between two minutes.
     static let pitch: CGFloat = 7
 
-    /// Where the tape is while a finger is on it, between minutes. Nil: at rest on `minutes`.
-    @State private var position: Double?
+    /// How far the finger has the tape while it is on it, before the detents. Nil: at rest on `minutes`.
+    @State private var travel: Double?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Where the tape is, between minutes while a finger is on it.
+    private var position: Double? { travel.map(TapeDetent.position) }
 
     var body: some View {
         Tape(position: position ?? Double(minutes), range: range)
@@ -25,9 +30,9 @@ struct DurationDial: View {
                                        .init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
                                startPoint: .leading, endPoint: .trailing)
             }
-            .overlay(DialInput(moved: move, ended: { position = nil }))
+            .overlay(DialInput(moved: move, ended: { travel = nil }, clicked: { set(minutes + $0) }))
             // set from elsewhere, such as a preset
-            .onChange(of: minutes) { if let position, Int(position.rounded()) != minutes { self.position = nil } }
+            .onChange(of: minutes) { if let position, Int(position.rounded()) != minutes { travel = nil } }
             .frame(height: Self.height)
             .help("Drag or scroll to set the length")
             .accessibilityElement()
@@ -36,12 +41,13 @@ struct DurationDial: View {
             .accessibilityAdjustableAction { set(minutes + ($0 == .increment ? 1 : -1)) }
     }
 
-    /// Slides the tape by `points`; to the left is longer.
+    /// Slides the finger by `points`; to the left is longer.
     private func move(_ points: CGFloat) {
-        let next = min(max((position ?? Double(minutes)) - points / Self.pitch,
-                           Double(range.lowerBound)), Double(range.upperBound))
-        position = next
-        if Int(next.rounded()) != minutes { set(Int(next.rounded())) }
+        let ends = (TapeDetent.travel(position: Double(range.lowerBound)), TapeDetent.travel(position: Double(range.upperBound)))
+        let next = min(max((travel ?? TapeDetent.travel(position: Double(minutes))) - points / Self.pitch, ends.0), ends.1)
+        travel = next
+        let under = Int(TapeDetent.position(travel: next).rounded())
+        if under != minutes { set(under) }
     }
 }
 
@@ -62,11 +68,15 @@ private struct Tape: View, Animatable {
             for minute in max(range.lowerBound, near - reach)...max(range.lowerBound, min(range.upperBound, near + reach)) {
                 let x = middle + (Double(minute) - position) * pitch
                 let major = minute.isMultiple(of: 5)
-                context.fill(Path(roundedRect: CGRect(x: x - 1, y: 0, width: 2, height: major ? 10 : 6), cornerRadius: 1),
+                let grown = major ? TapeDetent.emphasis(distance: Double(minute) - position) : 0
+                let width = 2 + grown
+                context.fill(Path(roundedRect: CGRect(x: x - width / 2, y: 0, width: width, height: major ? 10 + 4 * grown : 6),
+                                  cornerRadius: width / 2),
                              with: .color(major ? Palette.secondary : Palette.unlit))
                 if major {
-                    context.draw(Text("\(minute)").font(.label(9).monospacedDigit()).foregroundStyle(Palette.tertiary),
-                                 at: CGPoint(x: x, y: DurationDial.height - 6))
+                    let number = Text("\(minute)").font(.label(9 + 4 * grown).monospacedDigit())
+                        .foregroundStyle(Palette.tertiary.mix(with: Palette.ink, by: grown))
+                    context.draw(number, at: CGPoint(x: x, y: DurationDial.height - 6 - grown))
                 }
             }
             context.fill(Path(roundedRect: CGRect(x: middle - 1.5, y: 0, width: 3, height: 15), cornerRadius: 1.5),
@@ -79,18 +89,22 @@ private struct Tape: View, Animatable {
 private struct DialInput: NSViewRepresentable {
     let moved: (CGFloat) -> Void
     let ended: () -> Void
+    let clicked: (Int) -> Void
 
     func makeNSView(context: Context) -> DialInputView { DialInputView() }
 
     func updateNSView(_ view: DialInputView, context: Context) {
         view.moved = moved
         view.ended = ended
+        view.clicked = clicked
     }
 }
 
 final class DialInputView: NSView {
     var moved: (CGFloat) -> Void = { _ in }
     var ended: () -> Void = {}
+    /// A wheel's click, in minutes. It skips the detents: one click is always one minute.
+    var clicked: (Int) -> Void = { _ in }
     private var lastX: CGFloat = 0
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -107,13 +121,14 @@ final class DialInputView: NSView {
     override func scrollWheel(with event: NSEvent) {
         let delta = abs(event.scrollingDeltaX) >= abs(event.scrollingDeltaY) ? event.scrollingDeltaX : event.scrollingDeltaY
         // A wheel clicks in lines, one minute each; a trackpad reports points.
-        if delta != 0 { moved(event.hasPreciseScrollingDeltas ? delta : delta.signum * DurationDial.pitch) }
+        guard event.hasPreciseScrollingDeltas else {
+            ended()
+            if delta != 0 { clicked(delta > 0 ? -1 : 1) }
+            return
+        }
+        if delta != 0 { moved(delta) }
         let momentumOver = event.momentumPhase.contains(.ended) || event.momentumPhase.contains(.cancelled)
         let fingersUp = event.phase.contains(.ended) || event.phase.contains(.cancelled)
-        if momentumOver || fingersUp || !event.hasPreciseScrollingDeltas { ended() }
+        if momentumOver || fingersUp { ended() }
     }
-}
-
-private extension CGFloat {
-    var signum: CGFloat { self > 0 ? 1 : self < 0 ? -1 : 0 }
 }
