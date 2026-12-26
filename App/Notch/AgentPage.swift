@@ -171,14 +171,19 @@ private struct SubagentRow: View {
                 HStack(spacing: 8) {
                     StatusBadge(status: session.status)
                         .frame(width: 13, height: 13)
+                    // a finished one has only its title to say: the badge has the rest
+                    let isOver = session.status.isFinished
                     Text(session.name ?? "Subagent")
                         .font(.label(12, .medium))
-                        .frame(maxWidth: 130, alignment: .leading)
-                        .fixedSize()
-                    Text(session.detail)
-                        .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
-                        .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(isOver ? Palette.secondary : Palette.ink)
+                        .frame(maxWidth: isOver ? .infinity : 130, alignment: .leading)
+                        .fixedSize(horizontal: !isOver, vertical: false)
+                    if !isOver {
+                        Text(session.detail)
+                            .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
+                            .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Text(session.elapsed(at: now))
                         .font(.label(11).monospacedDigit())
                         .foregroundStyle(Palette.tertiary)

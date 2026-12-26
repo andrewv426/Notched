@@ -33,9 +33,11 @@ enum TestHost {
     static var shellOptions: ShellOptions {
         ShellOptions(followsRealInput: false, mayActivateApps: false,
                      followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
-                     agentInbox: (selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory()))
-                         .appendingPathComponent("agents", isDirectory: true))
+                     t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
+                     agentInbox: output.appendingPathComponent("agents", isDirectory: true))
     }
+
+    private static let output = selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory())
 
     /// A 14-inch MacBook Pro's screen and notch, moved far off-screen.
     static let offscreenGeometry = NotchGeometry(

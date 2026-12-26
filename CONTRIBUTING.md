@@ -45,6 +45,7 @@ The title follows the commit format. Fill in the description from [the template]
 |---|---|---|
 | Timer, phases, open/close, durations, agent status, music, wing priority, layout sizes, anything a rule decides | `Packages/NotchedKit/Sources/NotchedCore` | `NotchedCoreTests` |
 | Reading the agent inbox, bringing an agent's app forward | `App/Agents/` | `App/Debug/SelfTest.swift` |
+| T3 Code's chats and the agents they started | `Packages/NotchedKit/Sources/NotchedCore/Agents/` (`T3Store`, `T3Lineage`) | `NotchedCoreTests` |
 | Now-playing rules, the adapter's line format | `Packages/NotchedKit/Sources/NotchedCore/Media/` | `NotchedCoreTests` |
 | Running the adapter, CoreAudio volume, artwork | `App/Media/` | `Scripts/vm-selftest.sh` (live media check) |
 | yt-rust's control protocol and socket client | `Packages/NotchedKit/Sources/NotchedCore/Media/` (`YtRustWire`, `YtRustSocket`) | `NotchedCoreTests` |
