@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import NotchedCore
+import SQLite3
 
 /// An in-process smoke test, run with `NOTCHED_SELFTEST=<output dir>` (see `Scripts/selftest.sh`).
 ///
@@ -425,6 +426,20 @@ enum SelfTest {
         }
 
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/notched-agent")
+        // syncHelper refreshes an already-installed helper without creating one from scratch.
+        let syncRoot = output.appendingPathComponent("sync-helper", isDirectory: true)
+        let syncInbox = syncRoot.appendingPathComponent("agents", isDirectory: true)
+        let syncBin = syncRoot.appendingPathComponent("bin", isDirectory: true)
+        let syncInstalled = syncBin.appendingPathComponent("notched-agent")
+        AgentInbox.syncHelper(in: syncInbox, bundled: helper)
+        check(!FileManager.default.fileExists(atPath: syncInstalled.path),
+              "helper sync does not install a helper when hooks were never set up")
+        try? FileManager.default.createDirectory(at: syncBin, withIntermediateDirectories: true)
+        try? Data("stale".utf8).write(to: syncInstalled)
+        AgentInbox.syncHelper(in: syncInbox, bundled: helper)
+        check((try? Data(contentsOf: syncInstalled)) == (try? Data(contentsOf: helper))
+              && FileManager.default.isExecutableFile(atPath: syncInstalled.path),
+              "helper sync replaces a stale installed helper with the app's copy")
         func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
             let p = Process()
             p.executableURL = helper
@@ -488,9 +503,9 @@ enum SelfTest {
                 .write(to: guarded.appendingPathComponent("claude-guarded.json"))
         } catch { check(false, "write the guarded record: \(error.localizedDescription)") }
         var heard: [AgentSession] = []
-        let waiting = AgentInbox(directory: guarded, readBranch: { _ in
+        let waiting = AgentInbox(directory: guarded, readPlace: { _ in
             Thread.sleep(forTimeInterval: 1)
-            return "late-answer"
+            return GitPlace(project: "late", branch: "late-answer")
         }, send: { heard = $0 })
         let asked = Date()
         waiting.start()
@@ -498,10 +513,51 @@ enum SelfTest {
               "a folder that keeps its reader waiting holds up neither the notch nor the agent's row")
         check(await waitFor { heard.first?.branch == "late-answer" }, "the branch follows when the folder answers")
 
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
-            try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
+        func emptyInbox() {
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
+                try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
+            }
         }
+        emptyInbox()
         check(await waitFor { state.agents.visible.isEmpty && state.layout == .dormant }, "an emptied inbox leaves the notch bare")
+
+        // A shell inside a package of a worktree still works on the repository.
+        let repository = output.appendingPathComponent("projects/Flotion", isDirectory: true)
+        let package = repository.appendingPathComponent(".worktrees/flow-all/Packages/FlotionKit", isDirectory: true)
+        do {
+            let worktree = repository.appendingPathComponent(".git/worktrees/flow-all", isDirectory: true)
+            for folder in [worktree, package] {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            try "ref: refs/heads/feat/flow-all\n".write(to: worktree.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+            try "gitdir: \(worktree.path)\n".write(to: repository.appendingPathComponent(".worktrees/flow-all/.git"),
+                                                  atomically: true, encoding: .utf8)
+        } catch { check(false, "write the worktree fixture: \(error.localizedDescription)") }
+        let deep = "Flotion/.worktrees/flow-all/Packages/FlotionKit"
+        record("terminal", .working, project: deep, detail: "swift test")
+        check(await waitFor { visible("terminal")?.project == "Flotion" && visible("terminal")?.branch == "feat/flow-all" },
+              "a session deep in a worktree is named by its repository and branch")
+        emptyInbox()
+        check(await waitFor { state.agents.visible.isEmpty }, "the terminal session leaves")
+
+        // A T3 Code chat whose agents have all finished and gone: no hook file is left of any of them.
+        let titles = ["Add Venn diagrams and run the final check", "Add timelines to the joined branch", "Timelines: closing round",
+                      "Venn diagrams: last round", "Timelines: arrows behind bars, restarted", "Timelines: arrows behind bars"]
+        check(writeT3(controller.options.t3, chat: "Project PR review", folder: repository.path, agents: titles),
+              "write the T3 Code fixture")
+        record("t3-chat", .working, project: deep, host: T3Lineage.host, detail: "swift test --filter FlowTests")
+        func chat() -> AgentEntry? { state.agents.groups.flatMap(\.entries).first { $0.id.session == "t3-chat" } }
+        check(await waitFor { chat()?.subagents.count == titles.count }, "a T3 Code chat lists the agents it started, also once they are gone")
+        check(chat()?.subagents.map(\.name) == titles && state.agents.visible.count == 1, "each by its title, latest first, in one row")
+        check(chat()?.session.project == "Flotion", "the chat keeps its project's name wherever its shell is")
+        controller.send(.pointerDown(onNotch))
+        if let id = chat()?.id { controller.send(.agentSubagentsToggled(id)) }
+        await pause(0.8)
+        _ = snapshot("11b-t3-chat")
+        controller.send(.pointerDown(farAway))
+        controller.send(.pointerMoved(farAway, dragging: false))
+        emptyInbox()
+        check(await waitFor { state.agents.visible.isEmpty && state.layout == .dormant }, "a chat that is over leaves with its agents")
 
         // MARK: Music (synthetic now-playing events; no player is read or controlled)
 
@@ -924,6 +980,42 @@ enum SelfTest {
         try? (lines.joined(separator: "\n") + "\n").write(to: output.appendingPathComponent("result.txt"),
                                                           atomically: true, encoding: .utf8)
         exit(failed == 0 ? 0 : 1)
+    }
+
+    /// A database as T3 Code leaves it, with one chat at work and the agents it started all finished, latest first.
+    private static func writeT3(_ store: T3Store, chat: String, folder: String, agents: [String]) -> Bool {
+        func time(_ ago: Double) -> String {
+            Date(timeIntervalSinceNow: -ago).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        }
+        var sql = """
+            CREATE TABLE projection_projects (project_id, workspace_root);
+            CREATE TABLE orchestration_v2_projection_threads (thread_id, project_id, title, created_at, updated_at, deleted_at);
+            CREATE TABLE orchestration_v2_projection_runs (run_id, thread_id, ordinal, status, requested_at, completed_at);
+            CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id, thread_id, driver, updated_at, payload_json);
+            CREATE TABLE orchestration_v2_projection_subagents (subagent_id, thread_id, driver, provider_thread_id,
+              child_thread_id, origin, status, started_at, completed_at, payload_json);
+            INSERT INTO projection_projects VALUES ('p', '\(folder)');
+            INSERT INTO orchestration_v2_projection_threads VALUES ('chat', 'p', '\(chat)', '\(time(9000))', '\(time(1))', NULL);
+            INSERT INTO orchestration_v2_projection_runs VALUES ('r', 'chat', 1, 'running', '\(time(60))', NULL);
+            INSERT INTO orchestration_v2_projection_provider_threads VALUES
+              ('pt', 'chat', 'claudeAgent', '\(time(60))', '{"nativeThreadRef":{"nativeId":"t3-chat"}}');
+            """
+        for (i, title) in agents.enumerated() {
+            let ended = time(Double(i + 1) * 900)
+            sql += """
+                INSERT INTO orchestration_v2_projection_threads VALUES ('a\(i)', 'p', '\(title)', '\(ended)', '\(ended)', NULL);
+                INSERT INTO orchestration_v2_projection_subagents VALUES ('s\(i)', 'chat', 'claudeAgent', NULL, 'a\(i)',
+                  'app_owned', 'completed', '\(ended)', '\(ended)', '{}');
+                """
+        }
+        let directory = store.database.deletingLastPathComponent()
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        guard (try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)) != nil,
+              sqlite3_open(store.database.path, &db) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { return false }
+        // this process stands in for T3 Code's server
+        let runtime = Data(#"{"pid":\#(getpid()),"startedAt":"\#(time(0))"}"#.utf8)
+        return (try? runtime.write(to: directory.appendingPathComponent("server-runtime.json"))) != nil
     }
 
     private static func percent(_ share: Double) -> String { String(format: "%.1f%%", share * 100) }

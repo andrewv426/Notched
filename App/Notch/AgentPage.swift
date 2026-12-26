@@ -140,19 +140,18 @@ private struct Disclosure: View {
         let title = entry.working > 0 ? "\(entry.working) of \(total) working" : "\(total) subagent\(total == 1 ? "" : "s")"
         Button(action: action) {
             HStack(spacing: 4) {
-                Text(title).font(.label(11).monospacedDigit())
+                GlyphIcon(.branch, size: 12)
+                Text("\(total)").font(.label(11).monospacedDigit())
                 GlyphIcon(.chevron, size: 10, pen: 2)
                     .rotationEffect(.degrees(entry.isExpanded ? 180 : 0))
             }
-            .foregroundStyle(Palette.secondary)
-            .padding(.horizontal, 8)
-            .frame(height: 23)
-            .background(Palette.fillHover, in: Capsule())
+            .foregroundStyle(entry.asks ? Palette.accent : Palette.secondary)
+            .padding(.horizontal, 4)
             .fixedSize()
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(Touch(hoverScale: 1.05))
+        .buttonStyle(Touch(hoverScale: 1.08))
         .help(entry.isExpanded ? "Hide subagents" : "Show subagents")
         .accessibilityLabel("Subagents, \(title), \(entry.isExpanded ? "expanded" : "collapsed")")
     }
@@ -172,14 +171,19 @@ private struct SubagentRow: View {
                 HStack(spacing: 8) {
                     StatusBadge(status: session.status)
                         .frame(width: 13, height: 13)
+                    // a finished one has only its title to say: the badge has the rest
+                    let isOver = session.status.isFinished
                     Text(session.name ?? "Subagent")
                         .font(.label(12, .medium))
-                        .frame(maxWidth: 130, alignment: .leading)
-                        .fixedSize()
-                    Text(session.detail)
-                        .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
-                        .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .foregroundStyle(isOver ? Palette.secondary : Palette.ink)
+                        .frame(maxWidth: isOver ? .infinity : 130, alignment: .leading)
+                        .fixedSize(horizontal: !isOver, vertical: false)
+                    if !isOver {
+                        Text(session.detail)
+                            .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
+                            .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     Text(session.elapsed(at: now))
                         .font(.label(11).monospacedDigit())
                         .foregroundStyle(Palette.tertiary)
@@ -218,6 +222,7 @@ private struct AgentRow: View {
         HStack(spacing: 2) {
             row
             if !entry.subagents.isEmpty { Disclosure(entry: entry, action: toggle).padding(.leading, 4) }
+            trailing
             if dismissable { DismissButton(action: dismiss) }
         }
         .padding(.leading, 8)
@@ -251,7 +256,19 @@ private struct AgentRow: View {
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1))
+        .help("Bring \(session.id.tool.name)'s app to the front")
+        .accessibilityValue(session.elapsed(at: now))
+    }
 
+    /// Opens the app like the rest of the row. Apart from it so the subagent count can sit between.
+    private var trailing: some View {
+        Button(action: open) {
+            Group {
                 if session.status.needsInput, session.host != nil {
                     Text("Open")
                         .font(.label(11, .semibold))
@@ -266,11 +283,12 @@ private struct AgentRow: View {
                         .fixedSize()
                 }
             }
+            .padding(.leading, 9)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
         }
         .buttonStyle(Touch(hoverScale: 1))
-        .help("Bring \(session.id.tool.name)'s app to the front")
+        .accessibilityHidden(true)
     }
 }
 

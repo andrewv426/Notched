@@ -16,6 +16,8 @@ struct ShellOptions {
     /// Whether to read the Mac's own load, memory, power, storage and traffic, and which apps use
     /// them. A test run sends synthetic `.system` and `.usage` events instead, so its figures are known.
     var followsRealSystem = true
+    /// Where T3 Code records its threads. A test run points it at its own database.
+    var t3 = T3Store.standard(home: FileManager.default.homeDirectoryForCurrentUser)
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
@@ -29,7 +31,7 @@ struct ShellOptions {
 ///   global + local mouse monitors          → .pointerMoved / .pointerDown
 ///   didChangeScreenParameters              → .screensChanged
 ///   NSWorkspace.didWake, DeadlineAlarm     → .tick
-///   AgentInbox (files, agent exits, wake)  → .agents
+///   AgentInbox (files, T3 Code, agent exits, wake) → .agents
 ///   AdapterSource (the adapter's stream)   → .nowPlaying
 ///   SystemVolume (CoreAudio listeners)     → .outputVolume
 ///   SystemSampler (kernel, IOKit, disk)    → .system
@@ -98,7 +100,7 @@ final class NotchController {
             usageSampler = AppUsageSampler { [weak self] in self?.send(.usage($0)) }
         }
         reconcile(from: nil)
-        let inbox = AgentInbox(directory: options.agentInbox) { [weak self] in self?.send(.agents($0)) }
+        let inbox = AgentInbox(directory: options.agentInbox, t3: options.t3) { [weak self] in self?.send(.agents($0)) }
         self.inbox = inbox
         inbox.start()
         source?.start()
