@@ -13,8 +13,8 @@ public struct AgentSessionID: Hashable, Sendable {
 /// One session as the domain sees it: a record read from the inbox, with its times on the app's clock.
 public struct AgentSession: Equatable, Sendable, Identifiable {
     public let id: AgentSessionID
-    /// The last path component of the agent's working directory.
-    public let project: String
+    /// What the agent works on: the T3 Code project or the Git repository, else its working directory.
+    public internal(set) var project: String
     public let branch: String?
     public let promptPreview: String?
     public let toolDetail: String?
@@ -24,8 +24,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     /// The session that started this one, for a subagent, and what it is called.
     public internal(set) var parent: AgentSessionID?
     public internal(set) var name: String?
-    let thread: String?
-    let delegator: String?
+    /// The chat that T3 Code lists this session under. Unlike `parent`, no hook reports it.
+    var owner: AgentSessionID?
     public internal(set) var since: Instant
     /// The record's wall-clock `since`. It identifies the current status exactly, where `since` is
     /// re-derived on every read and moves by microseconds.
@@ -35,10 +35,11 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
 
     /// Converts wall-clock seconds to instants on this process's clock, so the domain keeps one clock.
     /// A time in the future (a clock change) is clamped to `now`.
-    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant, branch: String? = nil) {
+    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant, project: String? = nil,
+                branch: String? = nil) {
         func instant(_ wall: Double) -> Instant { now.advanced(by: .seconds(-max(0, wallNow - wall))) }
         id = AgentSessionID(tool: record.tool, session: record.session)
-        project = record.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? record.session
+        self.project = project ?? record.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? record.session
         self.branch = branch
         promptPreview = record.promptPreview
         toolDetail = record.toolDetail
@@ -47,8 +48,6 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         host = record.host
         parent = record.parent.map { AgentSessionID(tool: record.tool, session: $0) }
         name = record.name
-        thread = record.thread
-        delegator = record.delegator
         since = instant(record.since)
         stamp = record.since
         lastHeard = instant(record.updated)
@@ -144,7 +143,11 @@ public struct AgentBoard: Equatable, Sendable {
         // Claude Code announces a subagent's permission prompt a second time under the parent, naming
         // neither the subagent nor the command. The subagent's row already asks.
         let asking = Set(snapshot.filter { $0.status == .permission && $0.liveness != .exited }.compactMap(\.parent))
-        let linked = Self.linkDelegated(snapshot)
+        let linked = snapshot.map { session in
+            var s = session
+            s.parent = s.owner ?? s.parent
+            return s
+        }
         let childrenByParent = Dictionary(grouping: linked.filter { $0.parent != nil && $0.liveness != .exited }) { $0.parent! }
         sessions = linked.map { session in
             var s = session
@@ -176,31 +179,6 @@ public struct AgentBoard: Equatable, Sendable {
         }
         for s in sessions where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
             marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
-        }
-    }
-
-    /// T3 Code's delegated threads are processes of their own, so their hooks name no parent, only the
-    /// thread that sent them. Lists each under that thread's session, with its own subagents. It stays a
-    /// session of its own while that one is not there.
-    private static func linkDelegated(_ snapshot: [AgentSession]) -> [AgentSession] {
-        let live = snapshot.filter { $0.liveness != .exited }
-        let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // a thread that started its agent over has two records: the one heard from last speaks for it
-        let owners = Dictionary(live.filter { $0.parent == nil }.compactMap { s in s.thread.map { ($0, s) } },
-                                uniquingKeysWith: { $0.lastHeard > $1.lastHeard ? $0 : $1 })
-        func above(_ s: AgentSession) -> AgentSession? {
-            s.parent.flatMap { byID[$0] } ?? s.delegator.flatMap { owners[$0] }
-        }
-        return snapshot.map { session in
-            var root = session
-            var seen: Set = [session.id]
-            while let next = above(root), seen.insert(next.id).inserted { root = next }
-            guard root.id != session.id else { return session }
-            var s = session
-            s.parent = root.id
-            // no hook names a delegated thread, so its worktree does
-            if session.parent == nil { s.name = s.name ?? s.branch ?? s.project }
-            return s
         }
     }
 
@@ -247,12 +225,12 @@ public struct AgentBoard: Equatable, Sendable {
 
     /// Every session to list, most urgent first: needs-input, failed, done; then dismissed
     /// needs-input; then working. Newest first within each group. A session is as urgent as its most
-    /// urgent subagent, and one the user cleared comes back while a subagent asks for them.
+    /// urgent subagent, and one the user cleared stays while a subagent is at work or asks for them.
     public var visible: [AgentSession] {
         sessions
             .filter { s in
                 s.parent == nil && s.liveness != .exited
-                    && (notice(s) != .cleared || calling(under: s).contains { notice($0) == nil })
+                    && (notice(s) != .cleared || subagents(of: s).contains { !$0.status.isFinished })
             }
             .map { s in (s, ([s] + calling(under: s)).map(rank).min() ?? rank(s)) }
             .sorted { ($0.1, $1.0.since) < ($1.1, $0.0.since) }
@@ -260,9 +238,10 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     /// The subagents listed under a session: what needs the user, then what runs, then what is over.
+    /// A T3 Code chat keeps every agent it had, as it does in T3 Code, so clearing takes none of them.
     private func subagents(of s: AgentSession) -> [AgentSession] {
         sessions
-            .filter { $0.parent == s.id && $0.liveness != .exited && notice($0) != .cleared }
+            .filter { $0.parent == s.id && $0.liveness != .exited && ($0.owner != nil || notice($0) != .cleared) }
             .sorted { (order($0), $1.since, $0.id.session) < (order($1), $0.since, $1.id.session) }
     }
 

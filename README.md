@@ -10,7 +10,7 @@ A timer that lives in your MacBook's notch.
 - **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
 - **Pomodoro.** A break follows each focus, a fifth as long (10 minutes after a 50, 5 after a 25) unless you set your own. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: the dial turns orange and pulses until you open the notch.
-- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project, the Git branch when available, and a short activity detail. A session with subagents says how many are working; the button beside it unfolds them, and one that needs you shows even while they are folded. Click a row to bring that agent's app forward.
+- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project (the repository, also from inside a worktree), the Git branch when available, and a short activity detail. A session with subagents says how many are working; the button beside it unfolds them, and one that needs you shows even while they are folded. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
 - **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button beside the player's name. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - **Your Mac.** The Status page shows CPU, memory, power, storage and network. Pick one for its last five minutes and its details, such as load per kind of core, swap, battery health, or the watts the whole Mac draws. A figure turns orange only when it needs you: the Mac runs hot, memory is critically short, the battery is at 10% or less, or the disk has under 5% free. Choose **By app** to see which apps are using it, largest first, with helper processes counted under their app and macOS's own as one row.
@@ -59,7 +59,7 @@ Subagents are listed under the session that started them, from what each agent's
 - Claude Code and Codex: working, needs permission, done. Claude Code names one by its type, and by its task once the launch is reported; Codex gives no name.
 - Antigravity: working, done. No name.
 - Cursor: working, done, failed, named by its task. This follows Cursor's hook schema and has not been run against a signed-in Cursor.
-- T3 Code's delegated threads are listed under the thread that started them, named by their branch. Notched reads this from `T3CODE_THREAD_ID` and the first line of the delegated prompt. It has been checked with Claude Code; an agent that does not pass that variable to its hooks stays a session of its own.
+- T3 Code: every agent a chat started, by its title, as T3 Code's Lineage panel lists them, finished ones included. Notched reads this from T3 Code's own database (`~/.t3/userdata/statev2.sqlite`), read-only, and only while T3 Code runs. Subagents that Antigravity starts itself are left to its hooks. If a T3 Code update changes the database, agents are listed from their hooks alone.
 
 A subagent stopped with Esc may send no stop event, and then reads as working until its session ends. If you installed the hooks before subagents were listed, run `Scripts/agent-hooks.sh install` again with the new app, and trust the two new Codex hooks in `/hooks`. Until then subagents show as before.
 
@@ -103,7 +103,7 @@ Packages/NotchedKit/
   Sources/NotchedCore/      every rule: countdown, phases, opening, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
-Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
+Scripts/                    verify.sh, verify-lineage.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
 docs/architecture.md        how the pieces fit, and why
 ```
 
