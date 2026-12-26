@@ -18,7 +18,8 @@ guard let input = HookInput.parse(payload, tool: tool, event: arguments.count ==
 let environment = ProcessInfo.processInfo.environment
 let inbox = AgentInboxPath.directory(environment: environment, home: FileManager.default.homeDirectoryForCurrentUser)
 let agent = AgentProcess.agent(above: getppid())
-let context = HookContext(tool: tool, pid: agent?.pid, pidStart: agent?.start, host: environment["__CFBundleIdentifier"])
+let context = HookContext(tool: tool, pid: agent?.pid, pidStart: agent?.start, host: environment["__CFBundleIdentifier"],
+                          thread: environment["T3CODE_THREAD_ID"])
 
 let records = HookMapping.writes(input, context: context, wallNow: Date().timeIntervalSince1970) { session in
     AgentRecord.fileName(tool: tool, session: session)

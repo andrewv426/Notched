@@ -79,10 +79,15 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var parent: String?
     /// What a subagent is called: its type or its task, where the agent says.
     public var name: String?
+    /// The T3 Code thread the agent runs in (`T3CODE_THREAD_ID`).
+    public var thread: String?
+    /// For a thread T3 Code delegated, the thread whose agent started it.
+    public var delegator: String?
 
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
                 since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
-                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil) {
+                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil,
+                thread: String? = nil, delegator: String? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -99,6 +104,8 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.toolDetail = toolDetail
         self.parent = parent
         self.name = name
+        self.thread = thread
+        self.delegator = delegator
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never

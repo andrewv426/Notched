@@ -12,6 +12,8 @@ public struct HookInput: Equatable, Sendable {
     public let subagent: Subagent?
     /// A subagent this session's own event names (Claude Code's `Agent` tool result).
     public let launched: Subagent?
+    /// The T3 Code thread that sent this prompt, when its text says one did.
+    public let delegator: String?
 
     public struct Subagent: Equatable, Sendable {
         public let id: String
@@ -24,7 +26,7 @@ public struct HookInput: Equatable, Sendable {
     }
 
     public init(sessionID: String, event: HookEvent, cwd: String? = nil, subagent: Subagent? = nil,
-                launched: Subagent? = nil, promptPreview: String? = nil, toolDetail: String? = nil) {
+                launched: Subagent? = nil, promptPreview: String? = nil, toolDetail: String? = nil, delegator: String? = nil) {
         self.sessionID = sessionID
         self.event = event
         self.cwd = cwd
@@ -32,6 +34,7 @@ public struct HookInput: Equatable, Sendable {
         self.launched = launched
         self.promptPreview = promptPreview
         self.toolDetail = toolDetail
+        self.delegator = delegator
     }
 }
 
@@ -128,7 +131,16 @@ extension HookInput {
         let prompt = event == .prompt ? text(tool == .antigravity ? "lastUserInput" : "prompt") : nil
         let args = (tool == .antigravity ? toolCall?["args"] : json["tool_input"]) as? [String: Any]
         return HookInput(sessionID: session, event: event, cwd: cwd, subagent: subagent, launched: launched,
-                         promptPreview: prompt.flatMap(preview), toolDetail: event.toolName.flatMap { detail($0, args) })
+                         promptPreview: prompt.flatMap(preview), toolDetail: event.toolName.flatMap { detail($0, args) },
+                         delegator: prompt.flatMap(delegator))
+    }
+
+    /// T3 Code opens a delegated thread's prompt with the thread that sent it.
+    private static func delegator(_ prompt: String) -> String? {
+        let opening = "[T3 Code: the agent in T3 thread \""
+        guard prompt.hasPrefix(opening) else { return nil }
+        let rest = prompt.dropFirst(opening.count)
+        return rest.firstIndex(of: "\"").map { String(rest[..<$0]) }
     }
 
     private static func detail(_ tool: String, _ args: [String: Any]?) -> String? {
@@ -221,12 +233,14 @@ public struct HookContext: Equatable, Sendable {
     public let pid: Int32?
     public let pidStart: Double?
     public let host: String?
+    public let thread: String?
 
-    public init(tool: AgentTool, pid: Int32?, pidStart: Double?, host: String?) {
+    public init(tool: AgentTool, pid: Int32?, pidStart: Double?, host: String?, thread: String? = nil) {
         self.tool = tool
         self.pid = pid
         self.pidStart = pidStart
         self.host = host
+        self.thread = thread
     }
 }
 
@@ -321,6 +335,8 @@ public enum HookMapping {
             // A permission notification names no tool; the permission it announces is for the tool just started.
             let toolName = input.event.toolName ?? (status == .permission ? previous?.toolName : nil)
             let sameTool = toolName != nil && toolName == previous?.toolName
+            // other threads can message this one, so only a thread born of a delegation has a delegator
+            let delegated = context.thread?.hasPrefix("thread:delegated-task:") == true
             return AgentRecord(
                 tool: context.tool, session: input.sessionID, cwd: input.cwd ?? previous?.cwd,
                 status: status, toolName: toolName,
@@ -329,7 +345,9 @@ public enum HookMapping {
                 pid: context.pid, pidStart: context.pidStart, host: context.host ?? previous?.host,
                 promptPreview: input.event == .prompt ? input.promptPreview : previous?.promptPreview,
                 toolDetail: input.toolDetail ?? (sameTool ? previous?.toolDetail : nil),
-                parent: previous?.parent, name: previous?.name)
+                parent: previous?.parent, name: previous?.name,
+                thread: context.thread ?? previous?.thread,
+                delegator: previous?.delegator ?? (delegated ? input.delegator : nil))
         }
     }
 }
