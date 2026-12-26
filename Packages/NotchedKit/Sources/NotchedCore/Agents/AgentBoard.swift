@@ -89,6 +89,8 @@ public struct AgentEntry: Equatable, Sendable, Identifiable {
     /// The subagents drawn under the row. One that needs the user shows even while collapsed.
     public var shown: [AgentSession] { isExpanded ? subagents : subagents.filter(\.status.needsInput) }
     public var working: Int { subagents.count { $0.status == .working } }
+    /// A subagent waits for the user.
+    public var asks: Bool { subagents.contains { $0.status.needsInput } }
 }
 
 /// The agents part of `NotchState`. The inbox's latest snapshot, plus what the user has dismissed.
@@ -250,8 +252,7 @@ public struct AgentBoard: Equatable, Sendable {
         let entries = visible.map { AgentEntry(session: $0, subagents: subagents(of: $0), isExpanded: expanded.contains($0.id)) }
         return AgentGroup.Kind.allCases.compactMap { kind in
             let held = entries.filter { entry in
-                let asks = entry.subagents.contains { $0.status.needsInput }
-                return asks ? kind == .needsYou : kind.holds(entry.session.status)
+                return entry.asks ? kind == .needsYou : kind.holds(entry.session.status)
             }
             return held.isEmpty ? nil : AgentGroup(kind: kind, entries: held)
         }
