@@ -103,7 +103,7 @@ Packages/NotchedKit/
   Sources/NotchedCore/      every rule: countdown, phases, opening, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
-Scripts/                    verify.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
+Scripts/                    verify.sh, verify-lineage.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
 docs/architecture.md        how the pieces fit, and why
 ```
 
