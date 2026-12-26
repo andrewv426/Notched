@@ -135,12 +135,13 @@ extension HookInput {
                          delegator: prompt.flatMap(delegator))
     }
 
-    /// T3 Code opens a delegated thread's prompt with the thread that sent it.
+    /// T3 Code opens a delegated thread's prompt with the thread that sent it, sometimes after a
+    /// harness preamble.
     private static func delegator(_ prompt: String) -> String? {
         let opening = "[T3 Code: the agent in T3 thread \""
-        guard prompt.hasPrefix(opening) else { return nil }
-        let rest = prompt.dropFirst(opening.count)
-        return rest.firstIndex(of: "\"").map { String(rest[..<$0]) }
+        guard let found = prompt.range(of: opening) else { return nil }
+        let rest = prompt[found.upperBound...]
+        return rest.firstIndex(of: "\"").flatMap { $0 > rest.startIndex ? String(rest[..<$0]) : nil }
     }
 
     private static func detail(_ tool: String, _ args: [String: Any]?) -> String? {

@@ -708,6 +708,8 @@ struct DelegatedThreadTests {
         #expect(first?.delegator == "top")
         #expect(record("c", thread: child, prompt: "next", previous: first)?.delegator == "top")
         #expect(record("c", thread: "other-thread", prompt: sent)?.delegator == nil)
+        let wrapped = "<t3_code_instructions>rules</t3_code_instructions>\n\n<user_request>\n\(sent)\n</user_request>"
+        #expect(record("c", thread: child, prompt: wrapped)?.delegator == "top")
     }
 
     @Test func aDelegatedThreadListsUnderItsSenderAcrossAgentsAndKeepsItAtWork() {
@@ -725,14 +727,25 @@ struct DelegatedThreadTests {
 
         // T3 Code stops an idle sender: it stays for as long as what it sent runs.
         parent.ended = true
-        func held(_ delegated: AgentRecord) -> [Liveness] {
-            AgentRecord.holdingWaiting([(parent, .exited), (delegated, .alive)])
+        func held(_ entries: [(AgentRecord, Liveness)]) -> [Liveness] {
+            AgentRecord.holdingWaiting(entries)
                 .map { $0.record.isGarbage(liveness: $0.liveness, wallNow: 100) ? .exited : $0.liveness }
         }
-        #expect(held(delegated) == [.alive, .alive])
+        #expect(held([(parent, .exited), (delegated, .alive)]) == [.alive, .alive])
         var finished = delegated
         finished.status = .done
-        #expect(held(finished) == [.exited, .alive])
+        #expect(held([(parent, .exited), (finished, .alive)]) == [.exited, .alive])
+
+        // a restarted thread holds only its latest record, and none if a live one already speaks for it
+        var older = parent
+        older.session = "p-old"
+        older.updated = 50
+        #expect(held([(older, .exited), (parent, .exited), (delegated, .alive)]) == [.exited, .alive, .alive])
+        var live = parent
+        live.session = "p-live"
+        live.ended = false
+        live.updated = 150
+        #expect(held([(parent, .exited), (live, .alive), (delegated, .alive)]) == [.exited, .alive, .alive])
 
         // With the sender gone it is a session of its own again, not lost.
         #expect(board([delegated]).agents.visible.map(\.id.session) == ["c"])

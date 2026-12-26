@@ -126,9 +126,22 @@ public struct AgentRecord: Codable, Equatable, Sendable {
             guard let sender = next.delegator, waiting.insert(sender).inserted else { continue }
             busy += read.map(\.record).filter { $0.thread == sender && $0.parent == nil }
         }
-        return read.map { entry in
+        // only hold the latest record for a waiting thread, and not if a live one already speaks for it
+        var liveThreads: Set<String> = []
+        var latestByThread: [String: Int] = [:]
+        for (i, entry) in read.enumerated() where entry.record.parent == nil {
+            guard let thread = entry.record.thread else { continue }
+            if entry.record.effective(entry.liveness) != .exited {
+                liveThreads.insert(thread)
+            } else if entry.record.status.isFinished, waiting.contains(thread) {
+                if let prev = latestByThread[thread], read[prev].record.updated >= entry.record.updated { continue }
+                latestByThread[thread] = i
+            }
+        }
+        let held = Set(latestByThread.compactMap { liveThreads.contains($0.key) ? nil : $0.value })
+        return read.enumerated().map { i, entry in
             var (record, liveness) = entry
-            if record.parent == nil, record.status.isFinished, let thread = record.thread, waiting.contains(thread) {
+            if held.contains(i) {
                 record.ended = false
                 liveness = .alive
             }
