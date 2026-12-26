@@ -59,7 +59,7 @@ Subagents are listed under the session that started them, from what each agent's
 - Claude Code and Codex: working, needs permission, done. Claude Code names one by its type, and by its task once the launch is reported; Codex gives no name.
 - Antigravity: working, done. No name.
 - Cursor: working, done, failed, named by its task. This follows Cursor's hook schema and has not been run against a signed-in Cursor.
-- T3 Code's delegated threads stay sessions of their own: their hooks carry no parent. Subagents an agent starts itself inside a T3 thread are grouped.
+- T3 Code's delegated threads are listed under the thread that started them, named by their branch. Notched reads this from `T3CODE_THREAD_ID` and the first line of the delegated prompt. It has been checked with Claude Code; an agent that does not pass that variable to its hooks stays a session of its own.
 
 A subagent stopped with Esc may send no stop event, and then reads as working until its session ends. If you installed the hooks before subagents were listed, run `Scripts/agent-hooks.sh install` again with the new app, and trust the two new Codex hooks in `/hooks`. Until then subagents show as before.
 

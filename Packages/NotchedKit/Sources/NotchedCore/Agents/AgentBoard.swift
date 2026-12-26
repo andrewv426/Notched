@@ -22,8 +22,10 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public let toolName: String?
     public let host: String?
     /// The session that started this one, for a subagent, and what it is called.
-    public let parent: AgentSessionID?
-    public let name: String?
+    public internal(set) var parent: AgentSessionID?
+    public internal(set) var name: String?
+    let thread: String?
+    let delegator: String?
     public internal(set) var since: Instant
     /// The record's wall-clock `since`. It identifies the current status exactly, where `since` is
     /// re-derived on every read and moves by microseconds.
@@ -45,6 +47,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         host = record.host
         parent = record.parent.map { AgentSessionID(tool: record.tool, session: $0) }
         name = record.name
+        thread = record.thread
+        delegator = record.delegator
         since = instant(record.since)
         stamp = record.since
         lastHeard = instant(record.updated)
@@ -140,8 +144,9 @@ public struct AgentBoard: Equatable, Sendable {
         // Claude Code announces a subagent's permission prompt a second time under the parent, naming
         // neither the subagent nor the command. The subagent's row already asks.
         let asking = Set(snapshot.filter { $0.status == .permission && $0.liveness != .exited }.compactMap(\.parent))
-        let childrenByParent = Dictionary(grouping: snapshot.filter { $0.parent != nil && $0.liveness != .exited }) { $0.parent! }
-        sessions = snapshot.map { session in
+        let linked = Self.linkDelegated(snapshot)
+        let childrenByParent = Dictionary(grouping: linked.filter { $0.parent != nil && $0.liveness != .exited }) { $0.parent! }
+        sessions = linked.map { session in
             var s = session
             if s.status == .permission, s.toolDetail == nil, asking.contains(s.id) { s.status = .working }
             if s.parent == nil, s.liveness != .exited, let children = childrenByParent[s.id] {
@@ -171,6 +176,31 @@ public struct AgentBoard: Equatable, Sendable {
         }
         for s in sessions where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
             marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
+        }
+    }
+
+    /// T3 Code's delegated threads are processes of their own, so their hooks name no parent, only the
+    /// thread that sent them. Lists each under that thread's session, with its own subagents. It stays a
+    /// session of its own while that one is not there.
+    private static func linkDelegated(_ snapshot: [AgentSession]) -> [AgentSession] {
+        let live = snapshot.filter { $0.liveness != .exited }
+        let byID = Dictionary(live.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        // a thread that started its agent over has two records: the one heard from last speaks for it
+        let owners = Dictionary(live.filter { $0.parent == nil }.compactMap { s in s.thread.map { ($0, s) } },
+                                uniquingKeysWith: { $0.lastHeard > $1.lastHeard ? $0 : $1 })
+        func above(_ s: AgentSession) -> AgentSession? {
+            s.parent.flatMap { byID[$0] } ?? s.delegator.flatMap { owners[$0] }
+        }
+        return snapshot.map { session in
+            var root = session
+            var seen: Set = [session.id]
+            while let next = above(root), seen.insert(next.id).inserted { root = next }
+            guard root.id != session.id else { return session }
+            var s = session
+            s.parent = root.id
+            // no hook names a delegated thread, so its worktree does
+            if session.parent == nil { s.name = s.name ?? s.branch ?? s.project }
+            return s
         }
     }
 

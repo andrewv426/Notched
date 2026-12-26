@@ -79,10 +79,15 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var parent: String?
     /// What a subagent is called: its type or its task, where the agent says.
     public var name: String?
+    /// The T3 Code thread the agent runs in (`T3CODE_THREAD_ID`).
+    public var thread: String?
+    /// For a thread T3 Code delegated, the thread whose agent started it.
+    public var delegator: String?
 
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
                 since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
-                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil) {
+                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil,
+                thread: String? = nil, delegator: String? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -99,6 +104,8 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.toolDetail = toolDetail
         self.parent = parent
         self.name = name
+        self.thread = thread
+        self.delegator = delegator
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never
@@ -107,6 +114,26 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
         guard (1...128).contains(session.count), session.allSatisfy(allowed.contains) else { return nil }
         return "\(tool.rawValue)-\(session).json"
+    }
+
+    /// T3 Code stops an idle agent, so a thread waiting on threads it delegated often has no process left.
+    /// Reads such a session as alive, so it stays listed for them to fold under.
+    public static func holdingWaiting(_ read: [(record: AgentRecord, liveness: Liveness)]) -> [(record: AgentRecord, liveness: Liveness)] {
+        var busy = read.filter { !$0.record.status.isFinished && $0.record.effective($0.liveness) != .exited }.map(\.record)
+        var waiting: Set<String> = []
+        // a sender of a sender waits too
+        while let next = busy.popLast() {
+            guard let sender = next.delegator, waiting.insert(sender).inserted else { continue }
+            busy += read.map(\.record).filter { $0.thread == sender && $0.parent == nil }
+        }
+        return read.map { entry in
+            var (record, liveness) = entry
+            if record.parent == nil, record.status.isFinished, let thread = record.thread, waiting.contains(thread) {
+                record.ended = false
+                liveness = .alive
+            }
+            return (record, liveness)
+        }
     }
 
     /// Whether the app may delete this file: nothing it says can be shown again until a hook writes a

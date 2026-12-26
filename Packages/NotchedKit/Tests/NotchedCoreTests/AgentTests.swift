@@ -689,3 +689,52 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.activeRect.height > folded && geometry.canvas.contains(s.activeRect))
     }
 }
+
+struct DelegatedThreadTests {
+    private let child = "thread:delegated-task:abc"
+
+    private func record(_ session: String, tool: AgentTool = .claude, thread: String, prompt: String,
+                        previous: AgentRecord? = nil, event: String = "UserPromptSubmit") -> AgentRecord? {
+        let payload: [String: String] = ["session_id": session, "hook_event_name": event, "prompt": prompt]
+        let input = HookInput.parse(try! JSONEncoder().encode(payload), tool: tool)!
+        let context = HookContext(tool: tool, pid: 1, pidStart: 1, host: nil, thread: thread)
+        return HookMapping.next(input, previous: previous, context: context, wallNow: 100)
+    }
+
+    private let sent = #"[T3 Code: the agent in T3 thread "top" sent this message, not the user.] Do it."#
+
+    @Test func onlyADelegatedThreadRemembersWhoSentIt() {
+        let first = record("c", thread: child, prompt: sent)
+        #expect(first?.delegator == "top")
+        #expect(record("c", thread: child, prompt: "next", previous: first)?.delegator == "top")
+        #expect(record("c", thread: "other-thread", prompt: sent)?.delegator == nil)
+    }
+
+    @Test func aDelegatedThreadListsUnderItsSenderAcrossAgentsAndKeepsItAtWork() {
+        var parent = record("p", thread: "top", prompt: "plan")!
+        parent.status = .done
+        let delegated = record("c", tool: .codex, thread: child, prompt: sent)!
+        func board(_ records: [AgentRecord]) -> NotchState {
+            var s = launched()
+            s.reduce(.agents(records.map { AgentSession(record: $0, liveness: .alive, wallNow: 100, now: secs(1)) }), at: secs(1))
+            return s
+        }
+        let entry = board([parent, delegated]).agents.groups.first?.entries.first
+        #expect(entry?.session.id.session == "p" && entry?.session.status == .working)
+        #expect(entry?.subagents.map(\.id.session) == ["c"])
+
+        // T3 Code stops an idle sender: it stays for as long as what it sent runs.
+        parent.ended = true
+        func held(_ delegated: AgentRecord) -> [Liveness] {
+            AgentRecord.holdingWaiting([(parent, .exited), (delegated, .alive)])
+                .map { $0.record.isGarbage(liveness: $0.liveness, wallNow: 100) ? .exited : $0.liveness }
+        }
+        #expect(held(delegated) == [.alive, .alive])
+        var finished = delegated
+        finished.status = .done
+        #expect(held(finished) == [.exited, .alive])
+
+        // With the sender gone it is a session of its own again, not lost.
+        #expect(board([delegated]).agents.visible.map(\.id.session) == ["c"])
+    }
+}
