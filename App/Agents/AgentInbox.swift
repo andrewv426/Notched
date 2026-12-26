@@ -30,6 +30,7 @@ final class AgentInbox {
 
     func start() {
         guard directoryWatch == nil else { return }
+        Self.syncHelper(in: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         let fd = open(directory.path, O_EVTONLY)
@@ -89,6 +90,21 @@ final class AgentInbox {
         watchExits(of: running)
         send(sessions)
         readBranches()
+    }
+
+    /// Keeps an already-installed helper in sync with the running app, so rebuilding or upgrading
+    /// `Notched.app` does not leave hooks running an older binary.
+    static func syncHelper(in inbox: URL,
+                           bundled: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/notched-agent")) {
+        let installed = inbox.deletingLastPathComponent().appendingPathComponent("bin/notched-agent")
+        let manager = FileManager.default
+        guard manager.fileExists(atPath: installed.path),
+              manager.isExecutableFile(atPath: bundled.path),
+              let fresh = try? Data(contentsOf: bundled),
+              (try? Data(contentsOf: installed)) != fresh else { return }
+        let temporary = installed.deletingLastPathComponent().appendingPathComponent(".notched-agent.\(getpid()).tmp")
+        guard manager.createFile(atPath: temporary.path, contents: fresh, attributes: [.posixPermissions: 0o755]) else { return }
+        if rename(temporary.path, installed.path) != 0 { unlink(temporary.path) }
     }
 
     /// Reads the branches off the main thread, and scans again if one has changed. In a folder macOS

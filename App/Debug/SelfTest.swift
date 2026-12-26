@@ -425,6 +425,20 @@ enum SelfTest {
         }
 
         let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/notched-agent")
+        // syncHelper refreshes an already-installed helper without creating one from scratch.
+        let syncRoot = output.appendingPathComponent("sync-helper", isDirectory: true)
+        let syncInbox = syncRoot.appendingPathComponent("agents", isDirectory: true)
+        let syncBin = syncRoot.appendingPathComponent("bin", isDirectory: true)
+        let syncInstalled = syncBin.appendingPathComponent("notched-agent")
+        AgentInbox.syncHelper(in: syncInbox, bundled: helper)
+        check(!FileManager.default.fileExists(atPath: syncInstalled.path),
+              "helper sync does not install a helper when hooks were never set up")
+        try? FileManager.default.createDirectory(at: syncBin, withIntermediateDirectories: true)
+        try? Data("stale".utf8).write(to: syncInstalled)
+        AgentInbox.syncHelper(in: syncInbox, bundled: helper)
+        check((try? Data(contentsOf: syncInstalled)) == (try? Data(contentsOf: helper))
+              && FileManager.default.isExecutableFile(atPath: syncInstalled.path),
+              "helper sync replaces a stale installed helper with the app's copy")
         func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
             let p = Process()
             p.executableURL = helper
