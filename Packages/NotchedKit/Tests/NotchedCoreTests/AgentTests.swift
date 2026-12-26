@@ -723,6 +723,17 @@ struct DelegatedThreadTests {
         #expect(entry?.session.id.session == "p" && entry?.session.status == .working)
         #expect(entry?.subagents.map(\.id.session) == ["c"])
 
+        // T3 Code stops an idle sender: it stays for as long as what it sent runs.
+        parent.ended = true
+        func held(_ delegated: AgentRecord) -> [Liveness] {
+            AgentRecord.holdingWaiting([(parent, .exited), (delegated, .alive)])
+                .map { $0.record.isGarbage(liveness: $0.liveness, wallNow: 100) ? .exited : $0.liveness }
+        }
+        #expect(held(delegated) == [.alive, .alive])
+        var finished = delegated
+        finished.status = .done
+        #expect(held(finished) == [.exited, .alive])
+
         // With the sender gone it is a session of its own again, not lost.
         #expect(board([delegated]).agents.visible.map(\.id.session) == ["c"])
     }

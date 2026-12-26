@@ -66,6 +66,8 @@ final class AgentInbox {
         var sessions: [AgentSession] = []
         var running: Set<Int32> = []
         folders = []
+        var read: [(record: AgentRecord, liveness: Liveness)] = []
+        var files: [URL] = []
         for name in names where name.hasSuffix(".json") && !name.hasPrefix(".") {
             let file = directory.appendingPathComponent(name)
             guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
@@ -77,11 +79,16 @@ final class AgentInbox {
                 continue
             }
             let liveness = Self.liveness(of: record)
+            // only a process that is there: a watch on a gone one fires at once, over and over
+            if liveness == .alive, let pid = record.pid { running.insert(pid) }
+            read.append((record, liveness))
+            files.append(file)
+        }
+        for ((record, liveness), file) in zip(AgentRecord.holdingWaiting(read), files) {
             if record.isGarbage(liveness: liveness, wallNow: wallNow) {
                 try? manager.removeItem(at: file)
                 continue
             }
-            if liveness == .alive, let pid = record.pid { running.insert(pid) }
             if let cwd = record.cwd { folders.insert(cwd) }
             sessions.append(AgentSession(record: record, liveness: liveness, wallNow: wallNow, now: now,
                                          branch: record.cwd.flatMap { branches[$0] }))

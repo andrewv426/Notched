@@ -116,6 +116,26 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         return "\(tool.rawValue)-\(session).json"
     }
 
+    /// T3 Code stops an idle agent, so a thread waiting on threads it delegated often has no process left.
+    /// Reads such a session as alive, so it stays listed for them to fold under.
+    public static func holdingWaiting(_ read: [(record: AgentRecord, liveness: Liveness)]) -> [(record: AgentRecord, liveness: Liveness)] {
+        var busy = read.filter { !$0.record.status.isFinished && $0.record.effective($0.liveness) != .exited }.map(\.record)
+        var waiting: Set<String> = []
+        // a sender of a sender waits too
+        while let next = busy.popLast() {
+            guard let sender = next.delegator, waiting.insert(sender).inserted else { continue }
+            busy += read.map(\.record).filter { $0.thread == sender && $0.parent == nil }
+        }
+        return read.map { entry in
+            var (record, liveness) = entry
+            if record.parent == nil, record.status.isFinished, let thread = record.thread, waiting.contains(thread) {
+                record.ended = false
+                liveness = .alive
+            }
+            return (record, liveness)
+        }
+    }
+
     /// Whether the app may delete this file: nothing it says can be shown again until a hook writes a
     /// new status. A session whose process has gone or that ended, or an untracked one silent for
     /// `AgentBoard.silence`. A finished turn of a live session stays until the user clears it.
