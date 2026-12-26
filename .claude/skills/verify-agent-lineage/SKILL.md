@@ -29,7 +29,7 @@ git diff --stat $(sed -n 's/^Sync commit: `\(.*\)`.*/\1/p' .claude/skills/verify
 
 `T3Store`'s SQL is not in the search. `T3StoreReading` in `T3LineageTests.swift` checks it on a small database.
 
-Sync commit: `SYNC`. The search described the code at this commit. Move it forward only after you have compared `World` with the code at the new commit and the script passes.
+Sync commit: `523dc7c`. The search described the code at this commit. Move it forward only after you have compared `World` with the code at the new commit and the script passes.
 
 ## Run it
 
