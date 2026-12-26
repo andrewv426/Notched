@@ -27,7 +27,7 @@ import Testing
 
     private static let isFull = ProcessInfo.processInfo.environment["NOTCHED_LINEAGE_MODEL"] == "full"
 
-    /// One violation ends every search.
+    /// The first violation ends every search.
     private static let isBroken = Atomic(false)
 
     private func search(_ start: World) {
@@ -43,7 +43,7 @@ import Testing
                 var at = found.count - 1
                 while at > 0 { story.append(found[at].step); at = found[at].from }
                 let lines = story.reversed().enumerated().map { "  \($0 + 1). \($1)" }.joined(separator: "\n")
-                Self.isBroken.store(true, ordering: .relaxed)
+                guard !Self.isBroken.exchange(true, ordering: .relaxed) else { return }
                 Issue.record("\(broken)\n\(lines)")
                 return
             }
@@ -253,13 +253,14 @@ private struct World {
         }
         let atWork = known.contains(where: isAtWork)
         let chat = agents[.chat]!
-        let chatIsThere = (1...2).contains { world.files[session(.chat, turn: $0)] != nil }
+        let chatIsThere = world.files[session(.chat, turn: chat.turn)] != nil
 
         // each session the app holds for the chat, cleared or not
         let tops = shown.sessions.filter { $0.parent == nil }
         if tops.count > 1 { return "one chat has \(tops.count) rows: \(tops.map(\.id.session))" }
         if let top = tops.first, owner(of: top.id)?.name != .chat { return "\(top.id.session) is listed as a chat of its own" }
         if atWork, shown.visible.isEmpty { return "an agent is at work and nothing is listed" }
+        if chatIsThere, tops.isEmpty { return "the chat's agent is there and the chat is not listed" }
         if !atWork, !chatIsThere, !tops.isEmpty, !chat.working { return "a chat that is over is still listed" }
         guard let top = tops.first else { return nil }
 

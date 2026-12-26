@@ -17,7 +17,7 @@ search() {
 }
 
 if ! search Packages/NotchedKit "$WORK/log"; then
-  grep -E "error:|^ +[0-9]+\. |Test run with" -B1 "$WORK/log" || tail -5 "$WORK/log"
+  sed -n '/recorded an issue/,/^[✘✔◇]/p' "$WORK/log" | grep -v "^[✘✔◇]" | grep . || grep "error:" "$WORK/log" || tail -5 "$WORK/log"
   echo "lineage: FAILED"; exit 1
 fi
 grep "lineage model:" "$WORK/log"
@@ -33,6 +33,7 @@ an agent the chat moved on from still speaks~T3Lineage~, thread.sessions.last ==
 T3 Code's later report is ignored~T3Lineage~guard own.since > session.lastHeard,~guard own.since < session.lastHeard,
 clearing takes agents off the list~AgentBoard~($0.owner != nil || notice($0) != .cleared)~notice($0) != .cleared
 a cleared chat hides its agents at work~AgentBoard~(notice(s) != .cleared || subagents(of: s).contains { !$0.status.isFinished })~notice(s) != .cleared
+a finished chat is not listed~T3Lineage~if let speaker = speakers[top.id] {~if let speaker = speakers[top.id], !speaker.status.isFinished {
 MUTANTS
 
 mutant() {

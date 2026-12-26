@@ -5,7 +5,7 @@ description: Check that the Agents page lists every T3 Code chat once, under its
 
 # Verify the agent lineage
 
-**Property.** Whatever order things happen in, a T3 Code chat with an agent at work is listed as exactly one row, named by its project, with every agent T3 Code lists under it listed once below it.
+**Property.** Whatever order things happen in, a T3 Code chat with an agent at work is listed as exactly one row, named by its project, with every agent T3 Code lists under it listed once below it. A chat whose agent is still there stays listed after its turn, and one that is over and gone leaves.
 
 **Harm when it breaks.** The user cannot find their chat or its agents in the notch. It went wrong three times (PR #27) while every unit test passed, because each test held one order of events that someone had thought of.
 
@@ -14,7 +14,7 @@ description: Check that the Agents page lists every T3 Code chat once, under its
 Yes if this prints anything:
 
 ```bash
-git diff --stat $(sed -n 's/^Sync commit: `\(.*\)`.*/\1/p' .claude/skills/verify-agent-lineage/SKILL.md) -- \
+git diff --stat $(sed -n 's/^Sync commit: `\([^`]*\)`.*/\1/p' .claude/skills/verify-agent-lineage/SKILL.md) -- \
   Packages/NotchedKit/Sources/NotchedCore/Agents App/Agents/AgentInbox.swift
 ```
 
@@ -35,7 +35,7 @@ Sync commit: `523dc7c`. The search described the code at this commit. Move it fo
 
 ```bash
 Scripts/verify-lineage.sh             # every situation, under a minute
-Scripts/verify-lineage.sh --mutants   # also breaks the code in seven ways; each must be noticed. Two minutes
+Scripts/verify-lineage.sh --mutants   # also breaks the code in eight ways; each must be noticed. Two minutes
 ```
 
 It needs only the Swift toolchain. `swift test` runs a two-thread part of it every time. No verifier runs on Swift, so this is an exhaustive search over the shipped functions in `Packages/NotchedKit/Tests/NotchedCoreTests/LineageModelTests.swift`, not a model in another language.
