@@ -86,18 +86,25 @@ enum SelfTest {
             }
             return controller.panel?.contentView.flatMap(find)
         }
-        func drag(_ view: DialInputView, by points: CGFloat) {
+        /// A finger held on the tape: move it as far as wanted from where it went down, then lift it.
+        func hold(_ view: DialInputView) -> (move: (CGFloat) -> Void, lift: () -> Void) {
             func event(_ type: NSEvent.EventType, x: CGFloat) -> NSEvent? {
                 NSEvent.mouseEvent(with: type, location: CGPoint(x: x, y: 0), modifierFlags: [], timestamp: 0,
                                    windowNumber: view.window?.windowNumber ?? 0, context: nil,
                                    eventNumber: 0, clickCount: 1, pressure: 1)
             }
-            guard let down = event(.leftMouseDown, x: 300), let dragged = event(.leftMouseDragged, x: 300 + points),
-                  let up = event(.leftMouseUp, x: 300 + points)
-            else { return check(false, "build the drag events") }
-            view.mouseDown(with: down)
-            view.mouseDragged(with: dragged)
-            view.mouseUp(with: up)
+            var x: CGFloat = 300
+            func send(_ type: NSEvent.EventType, to handler: (NSEvent) -> Void) {
+                if let event = event(type, x: x) { handler(event) } else { check(false, "build a drag event") }
+            }
+            send(.leftMouseDown, to: view.mouseDown)
+            return ({ x = 300 + $0; send(.leftMouseDragged, to: view.mouseDragged) },
+                    { send(.leftMouseUp, to: view.mouseUp) })
+        }
+        func drag(_ view: DialInputView, by points: CGFloat) {
+            let finger = hold(view)
+            finger.move(points)
+            finger.lift()
         }
         func wheel(_ view: DialInputView, lines: Int32) {
             guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: lines, wheel2: 0, wheel3: 0),
@@ -175,6 +182,27 @@ enum SelfTest {
             await pause(0.3)
             wheel(view, lines: -1)
             check(state.startable.seconds == 2 * 60, "a wheel click is a minute, got \(state.startable.seconds / 60)")
+
+            // 4.9 points is past halfway to the next minute on a plain tape, and short of it on a detent
+            controller.send(.setLength(minutes: 25))
+            await pause(0.6)
+            drag(view, by: -0.7 * DurationDial.pitch)
+            check(state.startable.seconds == 25 * 60, "a five holds against a short drag, got \(state.startable.seconds / 60)")
+            await pause(0.3)
+            controller.send(.setLength(minutes: 20))
+            await pause(0.6)
+            var passed: [Int] = []
+            let finger = hold(view)
+            for points in 1...80 {
+                finger.move(-CGFloat(points))
+                await pause(0.02)
+                let under = state.startable.seconds / 60
+                if passed.last != under { passed.append(under) }
+                if points == 30 { _ = snapshot("03b-tape-between-fives") }
+            }
+            finger.lift()
+            check(passed == Array(20...passed[passed.count - 1]) && passed.count > 10,
+                  "a slow drag passes every minute, fives included, got \(passed)")
         } else {
             check(false, "the open timer page has a dial")
         }
