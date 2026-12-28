@@ -246,6 +246,13 @@ PATH="$T/clock:$PATH" $HOOKS install claude >/dev/null
   || fail "a backup is never overwritten, got $(ls "$T/claude")"
 ok "changes within one second each keep their own backup"
 
+# Settings can hold tokens, and people paste terminal output.
+rm -f "$C"*
+printf '{"env":{"API_TOKEN":"fake-secret"},"model":"opus"}' >"$C"
+out=$($HOOKS install claude 2>&1; $HOOKS uninstall claude 2>&1)
+[[ $out == *"updated $C"* && $out != *fake-secret* && $out != *API_TOKEN* ]] || fail "nothing from the settings is printed, got: $out"
+ok "install and uninstall print no part of the settings"
+
 mkdir -p "$T/dotfiles"
 echo '{ "model": "opus" }' >"$T/dotfiles/claude.json"
 chmod 644 "$T/dotfiles/claude.json"

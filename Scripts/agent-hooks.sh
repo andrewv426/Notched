@@ -173,7 +173,6 @@ write_file() {
     while [[ -e $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
     cp -p "$file" "$backup"
     echo "saved $backup"
-    diff -u "$backup" "$next" || true
   fi
   chmod "$mode" "$next"
   mv "$next" "$target"
