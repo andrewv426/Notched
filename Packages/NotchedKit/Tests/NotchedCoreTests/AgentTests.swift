@@ -208,6 +208,11 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(future.since == secs(100))
     }
 
+    @Test func anAbsurdTimeInARecordIsOnlyLongAgo() {
+        let s = AgentSession(record: record(.working, since: -1e300), liveness: .alive, wallNow: wall0, now: t0)
+        #expect(Int(s.since.duration(to: t0).seconds) > 0)
+    }
+
     @Test func endedCountsAsExited() {
         let s = AgentSession(record: record(.working, since: 0, ended: true), liveness: .alive, wallNow: wall0, now: t0)
         #expect(s.liveness == .exited)

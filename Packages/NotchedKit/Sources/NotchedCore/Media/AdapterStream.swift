@@ -44,6 +44,8 @@ public struct AdapterStream: Sendable {
         return payload
     }
 
+    /// What the fields say. A web page can put any number in them, and converting one that is too large
+    /// would crash the app, so each is held to a range no real track leaves.
     private var payload: AdapterPayload? {
         guard let id = string("parentApplicationBundleIdentifier") ?? string("bundleIdentifier"),
               case .bool(let playing) = fields["playing"],
@@ -52,7 +54,7 @@ public struct AdapterStream: Sendable {
                               album: string("album"), duration: micros("durationMicros"),
                               elapsed: micros("elapsedTimeMicros"),
                               timestamp: number("timestampEpochMicros").map { $0 / 1e6 },
-                              rate: number("playbackRate"), artworkBase64: string("artworkData"))
+                              rate: number("playbackRate").map { min($0, 100) }, artworkBase64: string("artworkData"))
     }
 
     private func string(_ key: String) -> String? {
@@ -66,7 +68,7 @@ public struct AdapterStream: Sendable {
     }
 
     private func micros(_ key: String) -> Duration? {
-        number(key).flatMap { $0 >= 0 ? .microseconds(Int64($0)) : nil }
+        number(key).flatMap { (0...1e15).contains($0) ? .microseconds(Int64($0)) : nil }
     }
 
     private struct Line: Decodable {
@@ -96,7 +98,7 @@ extension NowPlaying {
     /// clock change) counts as now.
     public init(payload p: AdapterPayload, playerName: String, artwork: ArtworkKey?, wallNow: Double, now: Instant) {
         let elapsed = p.elapsed ?? .zero
-        let instant = p.timestamp.map { now.advanced(by: .seconds(-max(0, wallNow - $0))) } ?? now
+        let instant = p.timestamp.map { now.advanced(by: .seconds(-min(max(0, wallNow - $0), 1e9))) } ?? now
         let rate = p.rate.flatMap { $0 > 0 ? $0 : nil } ?? 1
         self.init(player: Player(bundleID: p.bundleID, name: playerName),
                   track: Track(title: p.title, artist: p.artist, album: p.album, duration: p.duration, artwork: artwork),
