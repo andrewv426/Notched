@@ -569,6 +569,18 @@ enum SelfTest {
             try "gitdir: \(worktree.path)\n".write(to: repository.appendingPathComponent(".worktrees/flow-all/.git"),
                                                   atomically: true, encoding: .utf8)
         } catch { check(false, "write the worktree fixture: \(error.localizedDescription)") }
+        // a sparse file, so it takes no disk
+        let bloated = output.appendingPathComponent("projects/Bloated", isDirectory: true)
+        do {
+            let git = bloated.appendingPathComponent(".git", isDirectory: true)
+            try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+            try Data("ref: refs/heads/main".utf8).write(to: git.appendingPathComponent("HEAD"))
+            let head = try FileHandle(forWritingTo: git.appendingPathComponent("HEAD"))
+            try head.truncate(atOffset: 50_000_000)
+            try head.close()
+        } catch { check(false, "write the bloated repository: \(error.localizedDescription)") }
+        let place = AgentInbox.place(of: bloated.path)
+        check(place?.project == "Bloated" && (place?.branch?.utf8.count ?? 0) <= 4096, "only the start of a huge HEAD is read")
         let deep = "Flotion/.worktrees/flow-all/Packages/FlotionKit"
         record("terminal", .working, project: deep, detail: "swift test")
         check(await waitFor { visible("terminal")?.project == "Flotion" && visible("terminal")?.branch == "feat/flow-all" },
