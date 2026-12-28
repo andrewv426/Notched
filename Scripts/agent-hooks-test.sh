@@ -233,6 +233,19 @@ if out=$($HOOKS install claude codex 2>&1); then fail "install refuses a file wi
 [[ $out == *"$X"* ]] || fail "and the error names the file, got: $out"
 ok "nothing is written unless every file can be read"
 
+# Two changes within one second, as Add Hooks and then Remove Hooks can be. `date` stands still here.
+mkdir -p "$T/clock"
+printf '#!/bin/sh\necho 20260101-000000\n' >"$T/clock/date"
+chmod 755 "$T/clock/date"
+rm -f "$C"*
+printf '{"model":"opus"}' >"$C"
+PATH="$T/clock:$PATH" $HOOKS install claude >/dev/null
+PATH="$T/clock:$PATH" $HOOKS uninstall claude >/dev/null
+PATH="$T/clock:$PATH" $HOOKS install claude >/dev/null
+[[ $(backups "$C") == 3 && $(cat "$C.notched-backup-20260101-000000") == '{"model":"opus"}' ]] \
+  || fail "a backup is never overwritten, got $(ls "$T/claude")"
+ok "changes within one second each keep their own backup"
+
 mkdir -p "$T/dotfiles"
 echo '{ "model": "opus" }' >"$T/dotfiles/claude.json"
 chmod 644 "$T/dotfiles/claude.json"

@@ -160,14 +160,17 @@ current() {
 
 # Replaces the file with $2 when they differ, saving a backup first.
 write_file() {
-  local file=$1 next=$2 target=$1 mode=600 backup
+  local file=$1 next=$2 target=$1 mode=600 stamp backup n=1
   if cmp -s <(current "$file") "$next"; then echo "unchanged: $file"; return; fi
   mkdir -p "$(dirname "$file")"
   if [[ -f $file ]]; then
     # a link into a dotfiles folder stays a link
     target=$(readlink -f "$file")
     mode=$(/usr/bin/stat -f %Lp "$target")
-    backup="$file.notched-backup-$(date +%Y%m%d-%H%M%S)"
+    stamp="$file.notched-backup-$(date +%Y%m%d-%H%M%S)"
+    backup=$stamp
+    # a second change within the second must not replace the first one's backup
+    while [[ -e $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
     cp -p "$file" "$backup"
     echo "saved $backup"
     diff -u "$backup" "$next" || true
