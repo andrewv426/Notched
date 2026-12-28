@@ -54,6 +54,9 @@ fi
 
 if [[ $UI -eq 1 ]]; then
   step "In-app smoke test (runs in the background; NOTCHED_FOREGROUND=1 to watch)"
+  # What ships runs hardened, so a test of anything else would not count.
+  [[ $(codesign -d --verbose .build/xcode/Build/Products/Debug/Notched.app 2>&1) == *flags=*runtime* ]] \
+    || { echo "the Debug app lacks the hardened runtime; see project.yml"; exit 1; }
   Scripts/selftest.sh .build/selftest
 fi
 

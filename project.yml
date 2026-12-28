@@ -13,9 +13,22 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
-    ENABLE_HARDENED_RUNTIME: NO
+    ENABLE_HARDENED_RUNTIME: YES
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+  configs:
+    # Debug runs hardened too, so the self-test covers what ships. Xcode drops the setting above for an
+    # ad-hoc Debug build, and a hardened app cannot load Xcode's separate debug library.
+    Debug:
+      OTHER_CODE_SIGN_FLAGS: "--options runtime"
+      ENABLE_DEBUG_DYLIB: NO
+    # What strangers download; Scripts/release-check.sh refuses a build that breaks any of this.
+    Release:
+      ARCHS: arm64
+      # Otherwise Xcode adds get-task-allow, which lets other processes attach to the app.
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      # Strips the debug map, which holds the full path of every source file. The dSYMs keep it.
+      DEPLOYMENT_POSTPROCESSING: YES
 packages:
   NotchedKit:
     path: Packages/NotchedKit
