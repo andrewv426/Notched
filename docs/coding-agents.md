@@ -34,7 +34,7 @@ Scripts/agent-hooks.sh uninstall   # remove exactly those hooks, and the helper
 ### What changes in your files
 
 - Only entries that run `Notched/bin/notched-agent` are added or removed. Every other key and hook is kept.
-- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`. Then it is rewritten with two-space indentation, readable only by you.
+- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`. Then it is rewritten with two-space indentation.
 - Running `install` twice changes nothing.
 - Each hook has a time limit of 5 seconds or less and always exits 0. If the helper is missing, the hook does nothing.
 - When Notched starts, it replaces an installed helper that differs from its own copy. It never installs one from scratch.
