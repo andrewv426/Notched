@@ -44,6 +44,26 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    # Written from the licenses in the repository on every build, so the copies cannot fall behind.
+    postBuildScripts:
+      - name: Bundle licenses
+        inputFiles:
+          - $(SRCROOT)/LICENSE
+          - $(SRCROOT)/Vendor/MediaRemoteAdapter/UPSTREAM
+          - $(SRCROOT)/Vendor/MediaRemoteAdapter/LICENSE
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LICENSE.txt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ThirdPartyNotices.txt
+        script: |
+          set -e
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          {
+            printf 'Notched includes mediaremote-adapter, unchanged, from this repository and commit:\n'
+            cat "$SCRIPT_INPUT_FILE_1"
+            printf '\n'
+            cat "$SCRIPT_INPUT_FILE_2"
+            printf '\n'
+          } >"$SCRIPT_OUTPUT_FILE_1"
     settings:
       base:
         # UNUserNotificationCenter needs a bundle identifier.
