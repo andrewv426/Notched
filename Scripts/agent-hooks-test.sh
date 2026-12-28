@@ -198,6 +198,19 @@ $HOOKS uninstall >/dev/null
 [[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper goes with the last agent"
 ok "the helper stays until no agent uses it"
 
+# A downloaded app's files carry com.apple.quarantine, and macOS can block a quarantined helper that
+# an agent runs. The fake helper here is only copied while it has the flag, never run.
+mkdir -p "$T/claude"
+xattr -w com.apple.quarantine "0081;00000000;Safari;" "$NOTCHED_APP/Contents/Helpers/notched-agent"
+$HOOKS install claude >/dev/null
+[[ $(xattr "$NOTCHED_SUPPORT_DIR/bin/notched-agent") != *com.apple.quarantine* ]] \
+  || fail "the installed helper carries the app's quarantine flag"
+[[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the installed helper can be run"
+cmp -s "$NOTCHED_APP/Contents/Helpers/notched-agent" "$NOTCHED_SUPPORT_DIR/bin/notched-agent" || fail "the installed helper is the app's"
+xattr -d com.apple.quarantine "$NOTCHED_APP/Contents/Helpers/notched-agent"
+$HOOKS uninstall claude >/dev/null
+ok "the installed helper does not carry the app's quarantine flag"
+
 # The hook commands, run the way each agent runs them (through sh).
 run() { sh -c "$1" </dev/null 2>&1; }
 claude=$(print claude | jq -r '.hooks.Stop[0].hooks[0].command')

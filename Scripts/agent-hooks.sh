@@ -209,7 +209,8 @@ case $action in
     [[ -x $helper ]] || { echo "no helper at $helper; install Notched first (Scripts/verify.sh)" >&2; exit 1; }
     [[ ${#chosen[@]} -gt 0 ]] || { echo "no agent found: none of ~/.claude, ~/.codex, ~/.cursor, ~/.gemini exists" >&2; exit 1; }
     mkdir -p "$SUPPORT/bin"
-    cp "$helper" "$SUPPORT/bin/.notched-agent.new"
+    # not cp: it copies a downloaded app's quarantine flag too, even with -X
+    cat "$helper" >"$SUPPORT/bin/.notched-agent.new"
     chmod 755 "$SUPPORT/bin/.notched-agent.new"
     mv "$SUPPORT/bin/.notched-agent.new" "$SUPPORT/bin/notched-agent"
     echo "installed $SUPPORT/bin/notched-agent"
