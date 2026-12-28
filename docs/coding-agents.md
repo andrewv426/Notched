@@ -43,7 +43,7 @@ If you installed the hooks before subagents were listed, run `install` again wit
 
 ### Without the app
 
-The hooks run a copy of the helper in Notched's data folder, so they keep writing records after you delete the app, and nothing deletes those records. Remove the hooks and the helper from a copy of this repository:
+The hooks run a copy of the helper in Notched's data folder, so they keep writing records after you delete the app, and a record whose agent never reports an end stays. Remove the hooks and the helper from a copy of this repository:
 
 ```bash
 git clone https://github.com/andrewv426/Notched.git
@@ -119,4 +119,6 @@ Each hook runs `notched-agent`, which writes one JSON file per session and per s
 
 `promptPreview`, `toolDetail` and `name` hold at most 120 characters each. The helper is given the agent's whole hook event and drops the rest of it.
 
-Notched deletes a record when the agent's process exits or its session ends, or after six hours without a report if it has no process ID. It does this only while it runs. If the agent ended while Notched was closed, its record goes the next time Notched starts.
+Before it saves them, the helper replaces what looks like a password or a key with `…`: the value in `API_TOKEN=abc`, `--password abc`, `"password": "abc"`, `Authorization: Bearer abc`, `curl -u me:abc` and `postgres://me:abc@host`, and keys with a well-known start such as `ghp_`. Other forms are saved as they are, such as `mysql -pabc` or a password in a sentence.
+
+The helper deletes a session's record when the agent reports that the session ended. Notched deletes the rest, but only while it runs: a record whose agent's process has exited, and one with no process ID after six hours without a report. What was left while Notched was closed goes the next time it starts.

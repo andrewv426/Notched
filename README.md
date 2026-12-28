@@ -73,9 +73,9 @@ bash /Applications/Notched.app/Contents/Resources/agent-hooks.sh print
 
 **What the hooks do.** Each one hands the agent's event, which can include your full prompt and the tool's input, to a small helper. The helper saves a short record, drops the rest, and never approves or blocks anything.
 
-**What it stores.** One record per session or subagent, in `~/Library/Application Support/Notched/agents`, readable only by your user account. [It holds](docs/coding-agents.md#what-a-record-holds) the session's folder, status, times and process, and up to three excerpts of at most 120 characters: your last prompt, the latest command or file name, and a subagent's task. A command can contain a secret, so an excerpt can too.
+**What it stores.** One record per session or subagent, in `~/Library/Application Support/Notched/agents`, readable only by your user account. [It holds](docs/coding-agents.md#what-a-record-holds) the session's folder, status, times and process, and up to three excerpts of at most 120 characters: your last prompt, the latest command or file name, and a subagent's task. The helper replaces common forms of passwords and keys with `…`, but it cannot know every one, so an excerpt can still hold a secret.
 
-Notched deletes a record when the agent's process or session ends, or after six quiet hours if it has no process ID, but only while Notched runs. Clearing a row does not delete its record.
+The helper deletes a session's record when the agent reports that the session ended. While Notched runs, it also deletes the record of any agent whose process is gone, or after six quiet hours if it has no process ID. Clearing a row does not delete its record.
 
 **Permission questions.** macOS may ask whether Notched can access a protected folder such as Documents when an agent works there, because Notched reads the project's Git branch. If you decline, the row shows the folder's name and no branch. macOS can ask again after an update: without a developer signature, each version counts as a new app. Notched does not use Accessibility, Screen Recording or Automation.
 
