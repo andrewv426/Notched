@@ -59,6 +59,9 @@ flowchart LR
   SR["SystemReader: kernel, IOKit, disk"] --> SS[SystemSampler]
   SS -- ".system(reading)" --> C
   S -- "statusPace" --> SS
+  V -- "right-click menu" --> SU[SetupMenu]
+  SU -- "agent-hooks.sh list / install / uninstall" --> HF[(Each agent's hooks file)]
+  SU -- "register / unregister" --> LI[macOS login items]
   S -. "observed" .-> V
 ```
 
@@ -92,7 +95,13 @@ flowchart LR
 
 **By app, read ahead.** A second click on a figure, or By app, shows who is using it. `usageRequest` is the picked metric while the Status page shows and nil otherwise, so the view opens on figures, and leaving the page or the notch stops the reading. `SystemStatus` keeps the last board of each metric, so coming back to one shows its last rows until the next reading replaces them. `AppUsageReader` gets each category where macOS gives it to an ordinary app: processor time from `ps`, footprints from `proc_pid_rusage` and `top`, processor energy from `proc_pid_rusage`, traffic per connection from `nettop`, and app sizes from Spotlight. The three tools are setuid or entitled, so they see root's processes; energy covers only the user's own. A process counts toward the outermost app bundle its program is in, or else the app macOS holds responsible for it. macOS's own daemons and agents are one row, so the list reads as apps. `AppUsageBoard` (in the package) turns two readings into ranked rows. Readings come every 5 s, and once for storage; a rate's second reading comes after 1 s. `top` takes about 0.7 s of CPU a run, so it runs at most once a minute and only for other users' processes; the user's own are read fresh every time. Not available without a new permission or root: power drawn by the screen, GPU or radios, and app data on disk.
 
-Deliberately not done: multiple timers, persistence across relaunch, launch at login, settings.
+**Setup is two items in the right-click menu.** They change things outside the notch and nothing in the notch depends on them, so they do not go through `NotchState`. `SetupMenu` (in `App/Setup`) carries out what the user picks, and `HookSetup` and `LoginItem` (in the package) decide what is offered and what every dialog says.
+
+- `Set Up Coding Agents…` runs the app's own copy of `Scripts/agent-hooks.sh`, with `NOTCHED_APP` set to the running app, so a downloaded copy and a checkout change files with the same code. `list` prints the agents found, their files, and whether each has the hooks. The dialog names them, and only `Add Hooks` or `Remove Hooks` runs `install` or `uninstall`, for exactly those agents. The script works out every file before it writes the first one, so one broken file leaves all of them as they were. It writes the helper's bytes fresh instead of with `cp`, which would carry a download's quarantine flag along. When no hooks are left, the helper goes, and the session records it wrote go with it. The app's environment has no variable set only in a shell, such as `CODEX_HOME`, so the dialog names each file it would change.
+- `Open at Login` is `SMAppService.mainApp`. Only macOS stores the setting. The hosting view asks for it each time the menu opens, because it can change in System Settings and SwiftUI would otherwise show the menu it built last. If macOS wants the user's approval, a dialog leads to System Settings. A copy on a read-only volume, or run from the place macOS moves a downloaded app to (App Translocation), would not be there at the next login, so its item is greyed out and says to move Notched to Applications.
+- Dialogs are plain `NSAlert`s. They open from a run loop block, not from a task: a modal loop inside a task holds the main queue, and the timer's alarm with it.
+
+Deliberately not done: multiple timers, persistence across relaunch, a settings window.
 
 ## Synthesis decision
 
