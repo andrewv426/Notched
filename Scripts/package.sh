@@ -1,10 +1,11 @@
 #!/bin/bash
-# Builds a Release Notched.app, wraps it in a disk image, and installs the app from that image into
-# /Applications, so it launches from Spotlight. A copy already running from /Applications is quit
-# first and relaunched after.
+# Builds a Release Notched.app, wraps it in a disk image, checks the image (Scripts/release-check.sh),
+# and installs the app from it into /Applications, so it launches from Spotlight. A copy already
+# running from /Applications is quit first and relaunched after.
 # Usage: Scripts/package.sh [--no-install]   → .build/Notched-<version>.dmg (and /Applications/Notched.app)
-# The app is ad-hoc signed, not notarized: it launches on the Mac that built it. Another Mac's
-# Gatekeeper blocks a downloaded copy until it is allowed in System Settings › Privacy & Security.
+# The app runs on any Apple silicon Mac with macOS 26 or later. It is ad-hoc signed, not notarized, so
+# macOS blocks a downloaded copy until its owner allows it once with Open Anyway in System Settings ›
+# Privacy & Security. Scripts/release.sh makes the image for a GitHub Release.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -30,20 +31,22 @@ quiet() {
 step "Release build"
 quiet xcodegen generate --quiet
 quiet xcodebuild -project Notched.xcodeproj -scheme Notched -configuration Release \
-  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$DERIVED" build
+  -destination "platform=macOS,arch=arm64" -derivedDataPath "$DERIVED" build
 APP="$DERIVED/Build/Products/Release/Notched.app"
 codesign --verify --strict "$APP"
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 DMG=".build/Notched-$VERSION.dmg"
 
 step "Disk image"
-rm -rf "$STAGE" "$DMG"
+rm -rf "$STAGE" "$DMG" "$DMG.sha256"
 mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Notched.app"
+# Without extended attributes: Finder, browsers and sync apps leave notes about this Mac in them.
+ditto --noextattr --norsrc "$APP" "$STAGE/Notched.app"
 ln -s /Applications "$STAGE/Applications"
 quiet hdiutil create -volname "Notched $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 rm -rf "$STAGE"
 quiet hdiutil verify "$DMG"
+Scripts/release-check.sh "$DMG"
 
 echo "built $DMG"
 [[ $INSTALL -eq 1 ]] || exit 0

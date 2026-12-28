@@ -1,6 +1,7 @@
 #!/bin/bash
 # The single gate. Default: package build + headless tests + the hooks script test + app build into .build/xcode, then the
-# disk image .build/Notched-<version>.dmg, installed into /Applications (Scripts/package.sh).
+# disk image .build/Notched-<version>.dmg, installed into /Applications (Scripts/package.sh), and the
+# test of the check that image has to pass (Scripts/release-check-test.sh).
 #   --no-app    skip the Xcode app build and the disk image
 #   --no-dmg    skip the disk image and the install
 #   --ui        also run the in-app smoke test (launches the app in the background for a few seconds)
@@ -62,6 +63,8 @@ fi
 
 if [[ $APP -eq 1 && $DMG -eq 1 ]]; then
   Scripts/package.sh
+  step "Release check refuses unsafe builds"
+  filtered "^release-check" Scripts/release-check-test.sh
 fi
 
 printf '\nverify: all green\n'
