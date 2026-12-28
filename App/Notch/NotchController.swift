@@ -27,6 +27,8 @@ struct ShellOptions {
     /// What `agent-hooks.sh` runs with. A test run gives it only a home folder of its own, so the
     /// user's hook files cannot be found.
     var hooksEnvironment = ProcessInfo.processInfo.environment
+    /// A test run has a stand-in, so it never registers Notched.
+    var loginItems: any LoginItems = SystemLoginItems()
 }
 
 /// The shell. Holds the one `NotchState`, turns every input into a `NotchEvent`, and after each
@@ -87,7 +89,8 @@ final class NotchController {
         guard panel == nil else { return }
         let panel = NotchPanel(
             frame: state.geometry.canvas,
-            content: NotchView(controller: self)
+            content: NotchView(controller: self),
+            willOpenMenu: { [setup] in setup.willOpen() }
         )
         self.panel = panel
         panel.orderFrontRegardless()

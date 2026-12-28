@@ -4,6 +4,7 @@ public struct SetupDialog: Equatable, Sendable {
     public enum Button: String, Sendable {
         case addHooks = "Add Hooks"
         case removeHooks = "Remove Hooks"
+        case openSettings = "Open System Settings"
         case cancel = "Cancel"
         case ok = "OK"
     }

@@ -105,3 +105,31 @@ private let found = HookSetup(listing: ran("""
         #expect(found.result(of: .install, ran("", failing: "")).text.hasSuffix("The setup script gave no reason."))
     }
 }
+
+@Suite struct LoginItemTests {
+    @Test func onlyACopyThatStaysCanOpenAtLogin() {
+        #expect(LoginItem.canOpenAtLogin(path: "/Applications/Notched.app", volumeIsReadOnly: false))
+        #expect(LoginItem.canOpenAtLogin(path: "/Volumes/Work/Notched.app", volumeIsReadOnly: false))
+        #expect(!LoginItem.canOpenAtLogin(path: "/Volumes/Notched 0.1.0/Notched.app", volumeIsReadOnly: true))
+        #expect(!LoginItem.canOpenAtLogin(path: "/private/var/folders/x/T/AppTranslocation/1-2/d/Notched.app", volumeIsReadOnly: false))
+    }
+
+    @Test func nothingIsSaidWhenItWorked() {
+        #expect(LoginItem.on.problem(turningOn: true, error: nil) == nil)
+        #expect(LoginItem.off.problem(turningOn: false, error: nil) == nil)
+        // macOS can report an error for a change it had already made
+        #expect(LoginItem.on.problem(turningOn: true, error: "already registered") == nil)
+    }
+
+    @Test func approvalLeadsToSystemSettings() {
+        let dialog = LoginItem.needsApproval.problem(turningOn: true, error: "Operation not permitted")
+        #expect(dialog?.title == "macOS Needs Your Approval")
+        #expect(dialog?.buttons == [.openSettings, .cancel])
+    }
+
+    @Test func aRefusalShowsMacOSsReason() {
+        #expect(LoginItem.off.problem(turningOn: true, error: "Invalid argument")?.text == "macOS said:\nInvalid argument")
+        #expect(LoginItem.off.problem(turningOn: true, error: nil)?.text == "macOS gave no reason.")
+        #expect(LoginItem.on.problem(turningOn: false, error: "Busy")?.title == "Could Not Change Open at Login")
+    }
+}

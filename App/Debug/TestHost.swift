@@ -7,7 +7,7 @@ import NotchedCore
 /// Every test run: no mouse monitors or screen observers (the test sends synthetic events), its own
 /// agent inbox, no other app brought to the front, no real media source or volume (the test sends
 /// synthetic `.nowPlaying` events), made-up readings of the Mac, no dialog, its own home folder for the
-/// hooks script, and a panel that is never restorable.
+/// hooks script, no real login item, and a panel that is never restorable.
 ///
 /// `NOTCHED_SELFTEST_MEDIA=live` runs only the live media check instead, against the real adapter
 /// and a fixture player. It sends playback commands and sets the volume, so it refuses to run
@@ -36,7 +36,7 @@ enum TestHost {
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
                      ask: { dialogs.append($0); return answer },
-                     hooksEnvironment: ["HOME": home.path])
+                     hooksEnvironment: ["HOME": home.path], loginItems: loginItems)
     }
 
     /// The home folder `agent-hooks.sh` sees.
@@ -44,6 +44,17 @@ enum TestHost {
     /// The dialogs a test run would have shown, and the button it presses in each.
     private(set) static var dialogs: [SetupDialog] = []
     static var answer = SetupDialog.Button.cancel
+    static let loginItems = LoginItemsStandIn()
+
+    final class LoginItemsStandIn: LoginItems {
+        var status = LoginItem.off
+        /// What `status` becomes when Notched registers.
+        var registered = LoginItem.on
+        private(set) var openedSettings = 0
+        func register() throws { status = registered }
+        func unregister() throws { status = .off }
+        func openSettings() { openedSettings += 1 }
+    }
 
     private static let output = selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory())
 

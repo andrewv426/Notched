@@ -1,15 +1,25 @@
 import AppKit
 import NotchedCore
+import Observation
+import ServiceManagement
 
-/// Setup from the right-click menu. It shows the dialogs `HookSetup` words, and runs what the user
-/// picks. Nothing is written before that.
+/// The two setup items of the right-click menu. It shows the dialogs `HookSetup` and `LoginItem` word,
+/// and runs what the user picks. Nothing is written or registered before that.
 @MainActor
+@Observable
 final class SetupMenu {
-    private let options: ShellOptions
-    private var isAsking = false
+    /// What macOS answered when the menu last opened. Only the menu reads it.
+    private(set) var login = LoginItem.off
+    @ObservationIgnored private let options: ShellOptions
+    @ObservationIgnored private var isAsking = false
 
     init(options: ShellOptions) {
         self.options = options
+    }
+
+    func willOpen() {
+        let now = options.loginItems.status
+        if login != now { login = now }
     }
 
     func setUpAgents() {
@@ -28,6 +38,23 @@ final class SetupMenu {
         // by name, so an agent that was not in the dialog is never changed
         let run = await script.run([action.rawValue] + setup.agents.map(\.rawValue))
         _ = await options.ask(setup.result(of: action, run))
+    }
+
+    func toggleOpenAtLogin() {
+        willOpen()
+        guard login != .unavailable else { return }
+        let turningOn = login != .on
+        var failure: String?
+        do {
+            if turningOn { try options.loginItems.register() } else { try options.loginItems.unregister() }
+        } catch {
+            failure = error.localizedDescription
+        }
+        willOpen()
+        guard let problem = login.problem(turningOn: turningOn, error: failure) else { return }
+        Task {
+            if await options.ask(problem) == .openSettings { options.loginItems.openSettings() }
+        }
     }
 }
 
@@ -65,6 +92,33 @@ private struct HookScript {
         return HookRun(succeeded: process.terminationStatus == 0, output: String(decoding: printed, as: UTF8.self),
                        error: String(decoding: error, as: UTF8.self))
     }
+}
+
+/// Notched's entry among macOS's login items.
+@MainActor
+protocol LoginItems {
+    var status: LoginItem { get }
+    func register() throws
+    func unregister() throws
+    func openSettings()
+}
+
+struct SystemLoginItems: LoginItems {
+    var status: LoginItem {
+        let app = Bundle.main.bundleURL
+        let isReadOnly = try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly
+        guard LoginItem.canOpenAtLogin(path: app.path, volumeIsReadOnly: isReadOnly ?? false) else { return .unavailable }
+        switch SMAppService.mainApp.status {
+        case .enabled: return .on
+        case .requiresApproval: return .needsApproval
+        case .notRegistered, .notFound: return .off
+        @unknown default: return .off
+        }
+    }
+
+    func register() throws { try SMAppService.mainApp.register() }
+    func unregister() throws { try SMAppService.mainApp.unregister() }
+    func openSettings() { SMAppService.openSystemSettingsLoginItems() }
 }
 
 extension SetupDialog {

@@ -909,12 +909,12 @@ enum SelfTest {
         }
         controller.send(.nowPlaying(song("Menu Song")))
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Quit Notched"],
               "the menu lists its items in order while something plays, got \(menu()?.items.map(\.title) ?? [])")
         controller.send(.nowPlaying(nil))
         _ = await waitFor { state.media.nowPlaying == nil }
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Quit Notched"],
               "with nothing playing it has no Stop Playback, got \(menu()?.items.map(\.title) ?? [])")
 
         // The real script from the app, against a home folder in the output directory.
@@ -973,6 +973,30 @@ enum SelfTest {
         check(refused?.title == "Could Not Add Hooks" && refused?.text.contains("~/.codex/hooks.json cannot be changed") == true,
               "a broken file shows the script's error, got \(refused.map { "\($0)" } ?? "none")")
         check(json(try? Data(contentsOf: settings)) == json(byHand), "and the other agent's file is left alone")
+
+        let login = TestHost.loginItems
+        func loginItem() -> NSMenuItem? { menu()?.items.first { $0.title == "Open at Login" } }
+        check(loginItem()?.state == .off, "Open at Login starts without a checkmark")
+        choose("Open at Login")
+        check(login.status == .on && loginItem()?.state == .on, "choosing it registers Notched and checks the item")
+        login.status = .off
+        check(loginItem()?.state == .off, "a change made in System Settings shows the next time the menu opens")
+        login.status = .on
+        check(loginItem()?.state == .on, "in both directions")
+        choose("Open at Login")
+        check(login.status == .off && loginItem()?.state == .off, "choosing it again unregisters Notched")
+        login.registered = .needsApproval
+        let shown = TestHost.dialogs.count
+        TestHost.answer = .openSettings
+        choose("Open at Login")
+        check(await waitFor { login.openedSettings == 1 } && TestHost.dialogs.dropFirst(shown).map(\.title) == ["macOS Needs Your Approval"],
+              "when macOS wants approval, a dialog leads to System Settings")
+        check(loginItem()?.state == .off, "and the item stays unchecked")
+        login.status = .unavailable
+        check(loginItem()?.isEnabled == false && loginItem()?.subtitle == "Move Notched to Applications first",
+              "on a disk image the item is greyed out and says why")
+        controller.setup.toggleOpenAtLogin()
+        check(login.status == .unavailable && TestHost.dialogs.count == shown + 1, "and nothing registers it from there")
 
         if let problem = TestHost.savedWindowProblem() {
             check(false, problem)
