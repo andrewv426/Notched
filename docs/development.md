@@ -50,6 +50,7 @@ App/                        the macOS app
   Notch/                    controller, panel, pages, and the shared look (Style, Glyph, Notches)
   Agents/                   the agent inbox watcher and the focuser
   Media/                    the now-playing source, the Mac's volume, artwork, the command sink
+  Setup/                    the right-click menu's setup items: agent hooks and Open at Login
   System/                   reads the Mac's load, memory, power, storage and traffic
   Debug/                    the in-app self-test (Debug builds only)
   AppIcon.icon              the app icon; open it in Icon Composer

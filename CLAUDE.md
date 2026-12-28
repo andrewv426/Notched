@@ -1,6 +1,6 @@
 # Notched
 
-A macOS notch timer (Swift, AppKit + SwiftUI): click the notch and it opens into a Pomodoro timer. Read [README.md](README.md) for the layout, [docs/architecture.md](docs/architecture.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for commit, PR and placement rules; they apply to everything below.
+A macOS notch timer (Swift, AppKit + SwiftUI): click the notch and it opens into a Pomodoro timer. Read [docs/development.md](docs/development.md) for the layout, [docs/architecture.md](docs/architecture.md) for the design, and [CONTRIBUTING.md](CONTRIBUTING.md) for commit, PR and placement rules; they apply to everything below.
 
 ## One worktree and branch per feature or fix
 
@@ -38,6 +38,7 @@ The user keeps working on this Mac while tests run, so test in the background by
 | What the closed notch costs on this Mac while a timer runs, music plays or agents work | A background run is off-screen, so it does not measure. `Scripts/vm-selftest.sh` prints `PERF closed notch` lines for the VM | By hand: Activity Monitor over a minute |
 | The Status page's figures against macOS's own | The self-test shows made-up readings, and checks only that this Mac's real ones are plausible | By hand: compare with Activity Monitor, System Settings › Battery and Finder. The VM has no battery, power sensor or GPU counter |
 | The Status page's value under the pointer | Synthetic events do not reach SwiftUI's hover | By hand: move along the chart |
+| The setup dialogs on screen, and Notched as a real login item | The self-test answers the dialogs itself and has a stand-in for macOS's login items | By hand: right-click the open notch, choose `Set Up Coding Agents…` and `Open at Login`, and look in System Settings › Login Items |
 | The volume slider against the volume keys and AirPods switching | The live media check sets the VM's default device only; nothing presses keys or switches devices | By hand |
 
 Agents working in this repo never send playback commands or change the volume on this Mac; the live media check (`Scripts/vm-selftest.sh`) does that in the VM against its own fixture player, and refuses to run on a real Mac. Reading what plays (`mediaremote-adapter.pl … get`) is fine.

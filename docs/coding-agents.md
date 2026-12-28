@@ -13,7 +13,7 @@ Notched learns what each agent is doing from the agent's own hooks. Each agent r
 
 ### From the menu
 
-Right-click the open notch and choose `Set Up Coding Agents…`, then `Add Hooks`. `Remove Hooks` in the same dialog takes them out again.
+Right-click the open notch and choose `Set Up Coding Agents…`, then `Add Hooks`. `Remove Hooks` in the same dialog takes them out again and deletes the saved session records.
 
 Codex runs a new hook only after you have reviewed it. Start `codex`, type `/hooks`, and trust the Notched entries. The ChatGPT app and T3 Code then run them too.
 
@@ -24,7 +24,7 @@ The same script is in the app, at `/Applications/Notched.app/Contents/Resources/
 ```bash
 Scripts/agent-hooks.sh print       # show the hooks; changes nothing
 Scripts/agent-hooks.sh install     # copy the helper and add the hooks for every agent you have
-Scripts/agent-hooks.sh uninstall   # remove exactly those hooks, and the helper
+Scripts/agent-hooks.sh uninstall   # remove exactly those hooks; with the last one, the helper and its records
 ```
 
 - Name agents to limit it, as in `Scripts/agent-hooks.sh install codex cursor`. With none named, it covers every agent whose folder exists (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`).
@@ -34,7 +34,8 @@ Scripts/agent-hooks.sh uninstall   # remove exactly those hooks, and the helper
 ### What changes in your files
 
 - Only entries that run `Notched/bin/notched-agent` are added or removed. Every other key and hook is kept.
-- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`. Then it is rewritten with two-space indentation.
+- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`, with `-2` and so on added if that name is taken. Then it is rewritten with two-space indentation.
+- If one of the files cannot be read as JSON, none of them is changed.
 - Running `install` twice changes nothing.
 - Each hook has a time limit of 5 seconds or less and always exits 0. If the helper is missing, the hook does nothing.
 - When Notched starts, it replaces an installed helper that differs from its own copy. It never installs one from scratch.

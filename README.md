@@ -37,7 +37,7 @@ You need macOS 26 or later on Apple silicon.
 
 Notched is not notarized, meaning Apple has not checked it for malware, because that needs a paid developer membership this project does not have. Read [Apple's advice](https://support.apple.com/en-us/102445) first, or [build it from source](#build-from-source) if you prefer not to trust a download.
 
-To start Notched with your Mac, right-click the open notch and choose `Open at Login`.
+To start Notched with your Mac, right-click the open notch and choose `Open at Login`. It is grey until Notched is in Applications.
 
 ## Set up coding agents
 
@@ -83,7 +83,7 @@ The helper deletes a session's record when the agent reports that the session en
 
 ## Uninstall
 
-1. Right-click the open notch, choose `Set Up Coding Agents…`, then `Remove Hooks`. Do this first: the hooks keep writing records without the app. [Already deleted it?](docs/coding-agents.md#without-the-app)
+1. Right-click the open notch, choose `Set Up Coding Agents…`, then `Remove Hooks`, which also deletes the saved records. Do this first: the hooks keep writing records without the app. [Already deleted it?](docs/coding-agents.md#without-the-app)
 2. In the same menu, turn off `Open at Login`, then choose `Quit Notched`.
 3. Move Notched from Applications to the Trash.
 4. Delete its data:
