@@ -253,6 +253,22 @@ out=$($HOOKS install claude 2>&1; $HOOKS uninstall claude 2>&1)
 [[ $out == *"updated $C"* && $out != *fake-secret* && $out != *API_TOKEN* ]] || fail "nothing from the settings is printed, got: $out"
 ok "install and uninstall print no part of the settings"
 
+# The helper's records hold excerpts of prompts, so they go when it goes.
+records="$NOTCHED_SUPPORT_DIR/agents"
+mkdir -p "$records/claude-folder.json"
+rm -f "$X"
+$HOOKS install claude codex >/dev/null
+touch "$records/claude-1a2b-3c.json" "$records/codex-9.json" "$records/.cursor-7.json.412.tmp" "$records/notes.json" "$records/claude-1 copy.json"
+$HOOKS uninstall claude >/dev/null
+[[ -e $records/claude-1a2b-3c.json ]] || fail "records stay while Codex still uses the helper"
+out=$($HOOKS uninstall codex)
+[[ $(ls -A "$records") == $'claude-1 copy.json\nclaude-folder.json\nnotes.json' ]] \
+  || fail "the records go with the helper, and nothing else does, got: $(ls -A "$records")"
+[[ $out == *"cleared the session records in $records"* ]] || fail "and uninstall says so, got: $out"
+[[ $($HOOKS uninstall) != *cleared* ]] || fail "with no records there is nothing to say"
+rm -rf "$records"
+ok "the session records are deleted with the helper"
+
 mkdir -p "$T/dotfiles"
 echo '{ "model": "opus" }' >"$T/dotfiles/claude.json"
 chmod 644 "$T/dotfiles/claude.json"

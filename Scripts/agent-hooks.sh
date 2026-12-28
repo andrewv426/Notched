@@ -8,8 +8,8 @@
 #   print       prints each agent's hooks; changes nothing
 #   install     copies the notched-agent helper to a stable path, then merges the hooks into each
 #               agent's file. Running it again changes nothing.
-#   uninstall   removes exactly the entries that run Notched/bin/notched-agent, and the helper once
-#               no agent's file uses it.
+#   uninstall   removes exactly the entries that run Notched/bin/notched-agent. Once no agent's file
+#               uses the helper, it goes too, with the session records it wrote.
 #
 # Before changing a file it saves a copy beside it (<file>.notched-backup-<time>). Every other key
 # and every other hook is kept. jq rewrites the file with two-space indentation. If one of the files
@@ -207,6 +207,16 @@ write_plan() {
   for ((i = 0; i < ${#files[@]}; i++)); do write_file "${files[i]}" "$work/$i"; done
 }
 
+# Deletes the files the helper wrote, `<agent>-<session>.json` and any it had not finished, and
+# nothing else in the folder. They hold excerpts of prompts and commands.
+clear_records() {
+  local found
+  if [[ ! -d $SUPPORT/agents ]]; then return; fi
+  found=$(/usr/bin/find -E "$SUPPORT/agents" -maxdepth 1 -type f \
+    -regex '.*/\.?(claude|codex|cursor|antigravity)-[A-Za-z0-9_-]+\.json(\.[0-9]+\.tmp)?' -print -delete)
+  if [[ -n $found ]]; then echo "cleared the session records in $SUPPORT/agents"; fi
+}
+
 action=${1:-}
 shift || true
 if [[ $# -gt 0 ]]; then
@@ -256,6 +266,7 @@ case $action in
     if [[ $still_used -eq 0 ]]; then
       rm -f "$SUPPORT/bin/notched-agent"
       echo "removed $SUPPORT/bin/notched-agent"
+      clear_records
     fi
     ;;
   *)
