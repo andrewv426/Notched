@@ -32,6 +32,8 @@ backups() { ls "$1".notched-backup-* 2>/dev/null | wc -l | tr -d ' '; }
 if $HOOKS install >/dev/null 2>&1; then fail "install with no agent folder fails"; fi
 [[ ! -e $T/claude && ! -e $T/codex ]] || fail "and creates nothing"
 ok "install finds no agent and changes nothing"
+$HOOKS uninstall >/dev/null || fail "uninstall with no agent folder has nothing to do"
+ok "uninstall with no agent folder is fine"
 
 # Claude Code
 C=$NOTCHED_CLAUDE_SETTINGS
@@ -197,6 +199,56 @@ $HOOKS uninstall codex >/dev/null
 $HOOKS uninstall >/dev/null
 [[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper goes with the last agent"
 ok "the helper stays until no agent uses it"
+
+# Files edited by hand lose nothing.
+C=$NOTCHED_CLAUDE_SETTINGS
+mkdir -p "$T/claude" "$T/codex"
+rm -f "$C"* "$X"*
+$HOOKS install claude >/dev/null
+jq '.hooks.Stop[0].hooks += [{type: "command", command: "say mine"}] | .hooks.PreCompact = []' "$C" >"$T/edited"
+cp "$T/edited" "$C"
+$HOOKS install claude >/dev/null
+[[ $(ours "$C") == 11 && $(jq -c '[.hooks.Stop[].hooks[].command | select(. == "say mine")]' "$C") == '["say mine"]' ]] \
+  || fail "install keeps a hook added by hand to one of our groups"
+$HOOKS uninstall claude >/dev/null
+[[ $(jq -c . "$C") == '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say mine"}]}],"PreCompact":[]}}' ]] \
+  || fail "uninstall keeps what was added by hand, got $(jq -c . "$C")"
+$HOOKS install antigravity >/dev/null
+jq '.notched.enabled = false | .notched.Stop += [{type: "command", command: "say mine"}]' "$A" >"$T/edited"
+cp "$T/edited" "$A"
+$HOOKS install antigravity >/dev/null
+[[ $(jq -c '[.notched.enabled, (.notched.Stop | length)]' "$A") == '[false,2]' ]] || fail "install keeps edits to the notched bundle"
+$HOOKS uninstall antigravity >/dev/null
+[[ $(jq -c .notched "$A") == '{"Stop":[{"type":"command","command":"say mine"}],"enabled":false}' ]] \
+  || fail "uninstall keeps edits to the notched bundle, got $(jq -c .notched "$A")"
+ok "hooks added by hand among ours are kept"
+
+printf '{ "model": "opus" }\n"rest": 1 }\n' >"$X"
+rm -f "$C"*
+echo '{}' >"$C"
+before=$(cat "$X" "$C")
+if out=$($HOOKS install claude codex 2>&1); then fail "install refuses a file with text after its JSON"; fi
+[[ $(cat "$X" "$C") == "$before" && $(backups "$C") == 0 && ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] \
+  || fail "one file that cannot be read leaves every file and the helper alone"
+[[ $out == *"$X"* ]] || fail "and the error names the file, got: $out"
+ok "nothing is written unless every file can be read"
+
+mkdir -p "$T/dotfiles"
+echo '{ "model": "opus" }' >"$T/dotfiles/claude.json"
+chmod 644 "$T/dotfiles/claude.json"
+rm -f "$C"
+ln -s ../dotfiles/claude.json "$C"
+$HOOKS install claude >/dev/null
+[[ -L $C && $(ours "$T/dotfiles/claude.json") == 11 ]] || fail "a linked settings file stays a link"
+[[ $(/usr/bin/stat -f %Lp "$T/dotfiles/claude.json") == 644 ]] || fail "and the file keeps its mode"
+$HOOKS uninstall claude >/dev/null
+[[ $(jq -c . "$T/dotfiles/claude.json") == '{"model":"opus"}' ]] || fail "uninstall works through the link"
+rm -f "$C"*
+ln -s ../dotfiles/gone.json "$C"
+if $HOOKS install claude >/dev/null 2>&1; then fail "a link to a missing file is refused"; fi
+[[ -L $C ]] || fail "and left alone"
+rm -f "$C" "$X"
+ok "a linked file stays a link and keeps its mode"
 
 # A downloaded app's files carry com.apple.quarantine, and macOS can block a quarantined helper that
 # an agent runs. The fake helper here is only copied while it has the flag, never run.

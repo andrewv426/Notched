@@ -12,7 +12,8 @@
 #               no agent's file uses it.
 #
 # Before changing a file it saves a copy beside it (<file>.notched-backup-<time>). Every other key
-# and every other hook is kept. jq rewrites the file with two-space indentation.
+# and every other hook is kept. jq rewrites the file with two-space indentation. If one of the files
+# cannot be read as JSON, none is changed.
 #
 # Overrides, for tests (the real files are never touched when these are set):
 #   NOTCHED_CLAUDE_SETTINGS     (default ~/.claude/settings.json)
@@ -129,58 +130,79 @@ snippet() {
   esac
 }
 
-# The file without our entries. Claude Code and Codex nest commands in matcher groups, Cursor lists
-# them directly, and Antigravity keeps ours under one named bundle. Empty events, and an empty hooks
-# object, are dropped.
-strip_filter() {
-  case $1 in
-    claude|codex) echo '
-      def ours: any(.hooks[]?; (.command? // "") | contains($marker));
-      if has("hooks") then
-        .hooks |= (with_entries(.value |= map(select(ours | not))) | with_entries(select(.value | length > 0)))
-        | if .hooks == {} then del(.hooks) else . end
-      else . end' ;;
-    cursor) echo '
-      if has("hooks") then
-        .hooks |= (with_entries(.value |= map(select((.command? // "") | contains($marker) | not)))
-                   | with_entries(select(.value | length > 0)))
-        | if .hooks == {} then del(.hooks) else . end
-      else . end
-      | if . == {version: 1} then {} else . end' ;;
-    antigravity) echo 'del(.notched)' ;;
-  esac
-}
+# Without our entries. Cursor lists a command directly under its event, the others also nest commands
+# in matcher groups, and Antigravity keeps ours in one named bundle. Only what this empties is
+# dropped, so a hook added by hand stays, even inside one of our groups.
+STRIP='
+  def ours: (.command? // "" | tostring) | contains($marker);
+  def clean: map(
+    if ours then empty
+    elif any(.hooks?[]?; ours) then .hooks |= map(select(ours | not)) | select(.hooks != [])
+    else . end);
+  (if $agent == "antigravity" then "notched" else "hooks" end) as $key
+  | if any(.[$key]?[]?[]?; ours or any(.hooks?[]?; ours)) then
+      .[$key] |= with_entries(.value as $was | .value |= (if type == "array" then clean else . end)
+                              | select(.value != [] or $was == []))
+      | if .[$key] == {} then del(.[$key]) else . end
+      | if $agent == "cursor" and . == {version: 1} then {} else . end
+    else . end'
+ADD='
+  (if $agent == "cursor" then {version: 1} + . else . end)
+  | .[$key] = reduce ($ours[$key] | to_entries[]) as $e (.[$key] // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))'
 
-add_filter() {
-  case $1 in
-    claude|codex) echo '.hooks = reduce ($ours.hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))' ;;
-    cursor) echo '{version: (.version // 1)} + . | .hooks = reduce ($ours.hooks | to_entries[]) as $e (.hooks // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))' ;;
-    antigravity) echo '. + $ours' ;;
-  esac
-}
-
+# The file as one JSON object; {} when it is missing or blank.
 current() {
-  if [[ -s $1 ]]; then "$JQ" . "$1"; else echo '{}'; fi
+  if [[ ! -e $1 ]]; then echo '{}'; return; fi
+  "$JQ" -s 'if length == 0 then {}
+            elif length == 1 and (.[0] | type) == "object" then .[0]
+            else error("not one JSON object") end' "$1"
 }
 
-# Writes stdin to the file only when it differs, saving a backup first.
+# Replaces the file with $2 when they differ, saving a backup first.
 write_file() {
-  local file=$1 next; next=$(mktemp)
-  cat >"$next"
-  if { [[ -f $file ]] && cmp -s <("$JQ" . "$file") "$next"; } \
-     || { [[ ! -f $file ]] && [[ $("$JQ" -c . "$next") == '{}' ]]; }; then
-    rm -f "$next"; echo "unchanged: $file"; return
-  fi
+  local file=$1 next=$2 target=$1 mode=600 backup
+  if cmp -s <(current "$file") "$next"; then echo "unchanged: $file"; return; fi
   mkdir -p "$(dirname "$file")"
   if [[ -f $file ]]; then
-    local backup; backup="$file.notched-backup-$(date +%Y%m%d-%H%M%S)"
+    # a link into a dotfiles folder stays a link
+    target=$(readlink -f "$file")
+    mode=$(/usr/bin/stat -f %Lp "$target")
+    backup="$file.notched-backup-$(date +%Y%m%d-%H%M%S)"
     cp -p "$file" "$backup"
     echo "saved $backup"
     diff -u "$backup" "$next" || true
   fi
-  chmod 600 "$next"
-  mv "$next" "$file"
+  chmod "$mode" "$next"
+  mv "$next" "$target"
   echo "updated $file"
+}
+
+# Works out every file's next contents before anything is written, so one file that cannot be read
+# stops the run with nothing changed. Sets `files`, whose new contents are $work/0, $work/1, …
+plan() { # the jq filter
+  local agent file
+  files=()
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  for agent in ${chosen[@]+"${chosen[@]}"}; do
+    while IFS= read -r file; do
+      if [[ -L $file && ! -e $file ]]; then
+        echo "$file is a link to a file that does not exist. No settings file was changed." >&2
+        exit 1
+      fi
+      { current "$file" | "$JQ" --arg agent "$agent" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" "$1"; } \
+        >"$work/${#files[@]}" 2>"$work/error" || {
+          echo "$file cannot be changed. No settings file was changed. $(tail -1 "$work/error")" >&2
+          exit 1
+        }
+      files+=("$file")
+    done < <(files_for "$agent")
+  done
+}
+
+write_plan() {
+  local i
+  for ((i = 0; i < ${#files[@]}; i++)); do write_file "${files[i]}" "$work/$i"; done
 }
 
 action=${1:-}
@@ -199,7 +221,7 @@ fi
 
 case $action in
   print)
-    for agent in "${chosen[@]}"; do
+    for agent in ${chosen[@]+"${chosen[@]}"}; do
       while IFS= read -r file; do echo "# $agent: $file"; done < <(files_for "$agent")
       snippet "$agent"
     done
@@ -208,28 +230,21 @@ case $action in
     helper="$APP/Contents/Helpers/notched-agent"
     [[ -x $helper ]] || { echo "no helper at $helper; install Notched first (Scripts/verify.sh)" >&2; exit 1; }
     [[ ${#chosen[@]} -gt 0 ]] || { echo "no agent found: none of ~/.claude, ~/.codex, ~/.cursor, ~/.gemini exists" >&2; exit 1; }
+    plan "$STRIP | $ADD"
     mkdir -p "$SUPPORT/bin"
     # not cp: it copies a downloaded app's quarantine flag too, even with -X
     cat "$helper" >"$SUPPORT/bin/.notched-agent.new"
     chmod 755 "$SUPPORT/bin/.notched-agent.new"
     mv "$SUPPORT/bin/.notched-agent.new" "$SUPPORT/bin/notched-agent"
     echo "installed $SUPPORT/bin/notched-agent"
-    for agent in "${chosen[@]}"; do
-      while IFS= read -r file; do
-        current "$file" | "$JQ" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" \
-          "$(strip_filter "$agent") | $(add_filter "$agent")" | write_file "$file"
-      done < <(files_for "$agent")
-    done
+    write_plan
     if [[ " ${chosen[*]} " == *" codex "* ]]; then
       echo "Codex runs a new hook only after you trust it: start codex, type /hooks, and trust the Notched entries."
     fi
     ;;
   uninstall)
-    for agent in "${chosen[@]}"; do
-      while IFS= read -r file; do
-        current "$file" | "$JQ" --arg marker "$MARKER" "$(strip_filter "$agent")" | write_file "$file"
-      done < <(files_for "$agent")
-    done
+    plan "$STRIP"
+    write_plan
     still_used=0
     for agent in "${AGENTS[@]}"; do
       while IFS= read -r file; do
