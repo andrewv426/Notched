@@ -119,4 +119,4 @@ Each hook runs `notched-agent`, which writes one JSON file per session and per s
 
 `promptPreview`, `toolDetail` and `name` hold at most 120 characters each. The helper is given the agent's whole hook event and drops the rest of it.
 
-Notched deletes a record when the agent's process exits or its session ends, or after six hours without a report if it has no process ID. It does this only while it runs. A record left while Notched is closed goes the next time it starts.
+Notched deletes a record when the agent's process exits or its session ends, or after six hours without a report if it has no process ID. It does this only while it runs. If the agent ended while Notched was closed, its record goes the next time Notched starts.
