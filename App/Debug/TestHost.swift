@@ -6,8 +6,8 @@ import NotchedCore
 ///
 /// Every test run: no mouse monitors or screen observers (the test sends synthetic events), its own
 /// agent inbox, no other app brought to the front, no real media source or volume (the test sends
-/// synthetic `.nowPlaying` events), made-up readings of the Mac, and a panel that is never
-/// restorable.
+/// synthetic `.nowPlaying` events), made-up readings of the Mac, no dialog, its own home folder for the
+/// hooks script, and a panel that is never restorable.
 ///
 /// `NOTCHED_SELFTEST_MEDIA=live` runs only the live media check instead, against the real adapter
 /// and a fixture player. It sends playback commands and sets the volume, so it refuses to run
@@ -34,8 +34,16 @@ enum TestHost {
         ShellOptions(followsRealInput: false, mayActivateApps: false,
                      followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
-                     agentInbox: output.appendingPathComponent("agents", isDirectory: true))
+                     agentInbox: output.appendingPathComponent("agents", isDirectory: true),
+                     ask: { dialogs.append($0); return answer },
+                     hooksEnvironment: ["HOME": home.path])
     }
+
+    /// The home folder `agent-hooks.sh` sees.
+    static let home = output.appendingPathComponent("home", isDirectory: true)
+    /// The dialogs a test run would have shown, and the button it presses in each.
+    private(set) static var dialogs: [SetupDialog] = []
+    static var answer = SetupDialog.Button.cancel
 
     private static let output = selfTestOutput ?? URL(fileURLWithPath: NSTemporaryDirectory())
 

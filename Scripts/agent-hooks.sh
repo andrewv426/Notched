@@ -3,8 +3,12 @@
 # and Antigravity. Each agent reads hooks from its own file in your home folder, so they work the
 # same in a terminal, in the agent's own app (ChatGPT, Cursor, Antigravity) and in T3 Code.
 #
-# Usage: Scripts/agent-hooks.sh print|install|uninstall [claude|codex|cursor|antigravity ...]
+# Notched.app ships this script too and runs it for "Set Up Coding Agents…" in its right-click menu.
+#
+# Usage: Scripts/agent-hooks.sh list|print|install|uninstall [claude|codex|cursor|antigravity ...]
 #   With no agent named, every agent whose config folder exists (~/.claude, ~/.codex, ~/.cursor, ~/.gemini).
+#   list        prints one line per hooks file: the agent, "on" or "off", and the file, with tabs
+#               between them; changes nothing. The app reads it.
 #   print       prints each agent's hooks; changes nothing
 #   install     copies the notched-agent helper to a stable path, then merges the hooks into each
 #               agent's file. Running it again changes nothing.
@@ -189,12 +193,12 @@ plan() { # the jq filter
   for agent in ${chosen[@]+"${chosen[@]}"}; do
     while IFS= read -r file; do
       if [[ -L $file && ! -e $file ]]; then
-        echo "$file is a link to a file that does not exist. No settings file was changed." >&2
+        echo "$file is a link to a file that does not exist" >&2
         exit 1
       fi
       { current "$file" | "$JQ" --arg agent "$agent" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" "$1"; } \
         >"$work/${#files[@]}" 2>"$work/error" || {
-          echo "$file cannot be changed. No settings file was changed. $(tail -1 "$work/error")" >&2
+          echo "$file cannot be changed: $(tail -1 "$work/error")" >&2
           exit 1
         }
       files+=("$file")
@@ -217,6 +221,8 @@ clear_records() {
   if [[ -n $found ]]; then echo "cleared the session records in $SUPPORT/agents"; fi
 }
 
+has_ours() { [[ -f $1 ]] && grep -q "$MARKER" "$1"; }
+
 action=${1:-}
 shift || true
 if [[ $# -gt 0 ]]; then
@@ -232,6 +238,14 @@ else
 fi
 
 case $action in
+  list)
+    for agent in ${chosen[@]+"${chosen[@]}"}; do
+      while IFS= read -r file; do
+        if has_ours "$file"; then state=on; else state=off; fi
+        printf '%s\t%s\t%s\n' "$agent" "$state" "$file"
+      done < <(files_for "$agent")
+    done
+    ;;
   print)
     for agent in ${chosen[@]+"${chosen[@]}"}; do
       while IFS= read -r file; do echo "# $agent: $file"; done < <(files_for "$agent")
@@ -260,7 +274,7 @@ case $action in
     still_used=0
     for agent in "${AGENTS[@]}"; do
       while IFS= read -r file; do
-        [[ -f $file ]] && grep -q "$MARKER" "$file" && still_used=1
+        if has_ours "$file"; then still_used=1; fi
       done < <(files_for "$agent")
     done
     if [[ $still_used -eq 0 ]]; then
@@ -270,7 +284,7 @@ case $action in
     fi
     ;;
   *)
-    echo "usage: $0 print|install|uninstall [${AGENTS[*]// /|}]" >&2
+    echo "usage: $0 list|print|install|uninstall [${AGENTS[*]// /|}]" >&2
     exit 2
     ;;
 esac

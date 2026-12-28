@@ -34,6 +34,8 @@ if $HOOKS install >/dev/null 2>&1; then fail "install with no agent folder fails
 ok "install finds no agent and changes nothing"
 $HOOKS uninstall >/dev/null || fail "uninstall with no agent folder has nothing to do"
 ok "uninstall with no agent folder is fine"
+[[ -z $($HOOKS list) ]] || fail "list prints nothing when no agent is found"
+ok "list prints nothing with no agent"
 
 # Claude Code
 C=$NOTCHED_CLAUDE_SETTINGS
@@ -187,6 +189,21 @@ $HOOKS uninstall >/dev/null
 rm -rf "$NOTCHED_T3_ANTIGRAVITY_DIR"
 mv "$T/gemini.aside" "$T/gemini"
 ok "Antigravity hooks cover T3 Code's --gemini-dir provider folders"
+
+# What the app reads for its dialog.
+mkdir -p "$NOTCHED_T3_ANTIGRAVITY_DIR/inst-1" "$T/claude"
+$HOOKS install codex >/dev/null
+before=$(find "$T" -type f | sort | xargs -I{} shasum {})
+[[ $($HOOKS list) == "claude	off	$C
+codex	on	$X
+cursor	off	$U
+antigravity	off	$A
+antigravity	off	$T3A" ]] || fail "list names each agent's files and whether they have our hooks, got: $($HOOKS list)"
+[[ $($HOOKS list codex) == "codex	on	$X" ]] || fail "list takes agent names"
+[[ $(find "$T" -type f | sort | xargs -I{} shasum {}) == "$before" ]] || fail "list changes nothing"
+$HOOKS uninstall codex >/dev/null
+rm -rf "$NOTCHED_T3_ANTIGRAVITY_DIR"
+ok "list names every hooks file and changes nothing"
 
 # With no agent named, every agent whose folder exists, and nothing else.
 rm -rf "$T/cursor" "$T/claude"

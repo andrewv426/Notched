@@ -21,6 +21,12 @@ struct ShellOptions {
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
+    /// Shows a dialog of the right-click menu and returns the button pressed. A test run answers it
+    /// itself, so none reaches the screen.
+    var ask: @MainActor (SetupDialog) async -> SetupDialog.Button = { await $0.run() }
+    /// What `agent-hooks.sh` runs with. A test run gives it only a home folder of its own, so the
+    /// user's hook files cannot be found.
+    var hooksEnvironment = ProcessInfo.processInfo.environment
 }
 
 /// The shell. Holds the one `NotchState`, turns every input into a `NotchEvent`, and after each
@@ -60,6 +66,7 @@ final class NotchController {
     @ObservationIgnored let focuser: Focuser
     @ObservationIgnored private(set) var inbox: AgentInbox?
     @ObservationIgnored let artwork = ArtworkCache()
+    @ObservationIgnored let setup: SetupMenu
     @ObservationIgnored private(set) var media: MediaSink?
     @ObservationIgnored private(set) var link: YtRustLink?
     @ObservationIgnored private var mediaSource: AdapterSource?
@@ -72,6 +79,7 @@ final class NotchController {
         state = NotchState(geometry: geometry, now: .now)
         self.options = options
         focuser = Focuser(mayActivate: options.mayActivateApps)
+        setup = SetupMenu(options: options)
     }
 
     /// Creates and shows the panel, installs monitors and observers, and reconciles once.

@@ -35,6 +35,7 @@ struct NotchView: View {
             if state.media.nowPlaying != nil {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
             }
+            Button("Set Up Coding Agents…") { controller.setup.setUpAgents() }
             Button("Quit Notched") { NSApp.terminate(nil) }
         }
     }
