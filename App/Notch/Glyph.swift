@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Notched's icon set, drawn on one 16-point grid with one 1.5-point round pen.
 enum Glyph {
-    case back, forward
+    case back, forward, onward
     case timer, agents, status
     case reset, previous, next
     case save, check, close, branch
@@ -32,6 +32,9 @@ enum Glyph {
         switch self {
         case .back: line((10.5, 3), (5, 8), (10.5, 13))
         case .forward: line((5.5, 3), (11, 8), (5.5, 13))
+        case .onward:
+            line((2.75, 8), (13.25, 8))
+            line((8.8, 3.5), (13.25, 8), (8.8, 12.5))
         case .timer:
             ring(8, 9, 5.25)
             line((6.6, 1.75), (9.4, 1.75))
@@ -129,57 +132,15 @@ struct GlyphIcon: View {
     }
 }
 
-/// A small mark for each agent, in the same pen as the icons: a burst, a rosette, a cube, an arch.
+/// Each agent's own logo, in one colour.
 struct AgentMark: View {
     let tool: AgentTool
     var size: CGFloat = 16
 
     var body: some View {
-        Outline(tool: tool)
-            .stroke(style: StrokeStyle(lineWidth: 1.4 * size / 16, lineCap: .round, lineJoin: .round))
+        Image(tool.rawValue).resizable().scaledToFit()
             .frame(width: size, height: size)
             .accessibilityLabel(tool.name)
-    }
-
-    private struct Outline: Shape {
-        let tool: AgentTool
-
-        func path(in rect: CGRect) -> Path {
-            var p = Path()
-            let c = CGPoint(x: 8, y: 8)
-            func point(_ degrees: Double, _ r: CGFloat) -> CGPoint {
-                let a = Angle(degrees: degrees - 90).radians
-                return CGPoint(x: c.x + r * cos(a), y: c.y + r * sin(a))
-            }
-            switch tool {
-            case .claude:
-                for i in 0..<10 {
-                    p.move(to: point(Double(i) * 36, 1.8))
-                    p.addLine(to: point(Double(i) * 36, i.isMultiple(of: 2) ? 6.4 : 5.2))
-                }
-            case .codex:
-                for i in 0..<3 {
-                    let petal = Path(roundedRect: CGRect(x: 5.4, y: 1.7, width: 5.2, height: 12.6), cornerRadius: 2.6)
-                    p.addPath(petal.applying(CGAffineTransform(translationX: 8, y: 8)
-                        .rotated(by: Double(i) * .pi / 3).translatedBy(x: -8, y: -8)))
-                }
-            case .cursor:
-                p.move(to: point(0, 6.4))
-                for i in 1..<6 { p.addLine(to: point(Double(i) * 60, 6.4)) }
-                p.closeSubpath()
-                for i in [60.0, 180, 300] {
-                    p.move(to: c)
-                    p.addLine(to: point(i, 6.4))
-                }
-            case .antigravity:
-                p.move(to: CGPoint(x: 1.9, y: 13.2))
-                p.addCurve(to: CGPoint(x: 8, y: 2.6), control1: CGPoint(x: 4.6, y: 12), control2: CGPoint(x: 4.8, y: 2.6))
-                p.addCurve(to: CGPoint(x: 14.1, y: 13.2), control1: CGPoint(x: 11.2, y: 2.6), control2: CGPoint(x: 11.4, y: 12))
-                p.move(to: CGPoint(x: 5.6, y: 12.4))
-                p.addQuadCurve(to: CGPoint(x: 10.4, y: 12.4), control: CGPoint(x: 8, y: 8.4))
-            }
-            return p.applying(CGAffineTransform(translationX: rect.minX, y: rect.minY).scaledBy(x: rect.width / 16, y: rect.height / 16))
-        }
     }
 }
 
