@@ -182,6 +182,35 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(r?.promptPreview == String(repeating: "notch ", count: 18) + "notch…")
     }
 
+    @Test(arguments: [
+        (#"curl -H "Authorization: Bearer abc.def" https://x.dev"#, #"curl -H "Authorization: …" https://x.dev"#),
+        (#"AUTH='Bearer abc123' ./run"#, "AUTH='Bearer …' ./run"),
+        ("GITHUB_TOKEN=abc AWS_SECRET_ACCESS_KEY='a b' npm publish", "GITHUB_TOKEN=… AWS_SECRET_ACCESS_KEY=… npm publish"),
+        ("tool login --password hunter2 --api-key=abc -v", "tool login --password … --api-key=… -v"),
+        (#"curl -d "{\"password\":\"hunter2\",\"a\":1}" x.dev"#, #"curl -d "{\"password\":…,\"a\":1}" x.dev"#),
+        ("curl 'https://x.dev/?access_token=abc&page=2'", "curl 'https://x.dev/?access_token=…&page=2'"),
+        ("curl -u me:hunter2 x.dev", "curl -u me:… x.dev"),
+        ("psql postgres://me:hunter2@db.dev/app", "psql postgres://me:…@db.dev/app"),
+        ("use sk-example-example-example now", "use sk-… now"),
+    ])
+    func secretsNeverReachARecord(command: String, shown: String) throws {
+        let payload: [String: Any] = ["session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                      "tool_input": ["command": command]]
+        let input = HookInput.parse(try JSONSerialization.data(withJSONObject: payload), tool: .claude)
+        #expect(input?.toolDetail == shown)
+        #expect(event("UserPromptSubmit", prompt: command).promptPreview == shown)
+    }
+
+    @Test(arguments: [
+        "Fix the token refresh when a password is wrong",
+        "if token == nil return",
+        "add bearer authentication and a basic keyboard shortcut",
+        "open http://localhost:3000/a@b --user me && npx tsx sk-1.ts",
+    ])
+    func ordinaryTextIsLeftAlone(text: String) {
+        #expect(event("UserPromptSubmit", prompt: text).promptPreview == text)
+    }
+
     @Test func onlySafeSessionIdsBecomeFileNames() {
         #expect(AgentRecord.fileName(tool: .claude, session: "6f1c-AB_9") == "claude-6f1c-AB_9.json")
         #expect(AgentRecord.fileName(tool: .claude, session: "../../etc") == nil)
@@ -206,6 +235,11 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.since == secs(40))
         let future = AgentSession(record: record(.working, since: 200), liveness: .alive, wallNow: wall0 + 70, now: secs(100))
         #expect(future.since == secs(100))
+    }
+
+    @Test func anAbsurdTimeInARecordIsOnlyLongAgo() {
+        let s = AgentSession(record: record(.working, since: -1e300), liveness: .alive, wallNow: wall0, now: t0)
+        #expect(Int(s.since.duration(to: t0).seconds) > 0)
     }
 
     @Test func endedCountsAsExited() {

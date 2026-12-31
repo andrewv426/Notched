@@ -468,11 +468,12 @@ enum SelfTest {
         check((try? Data(contentsOf: syncInstalled)) == (try? Data(contentsOf: helper))
               && FileManager.default.isExecutableFile(atPath: syncInstalled.path),
               "helper sync replaces a stale installed helper with the app's copy")
-        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
+        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil,
+                  in folder: URL? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
             let p = Process()
             p.executableURL = helper
             p.arguments = ["hook", agent.rawValue] + (event.map { [$0] } ?? [])
-            p.environment = [AgentInboxPath.environmentKey: inbox.directory.path]
+            p.environment = [AgentInboxPath.environmentKey: (folder ?? inbox.directory).path]
             let input = Pipe(), out = Pipe()
             p.standardInput = input
             p.standardOutput = out
@@ -489,6 +490,13 @@ enum SelfTest {
         _ = hook(#"{"session_id":"helper-e2e","hook_event_name":"Stop"}"#)
         check(await waitFor { visible("helper-e2e")?.status == .done && visible("helper-e2e")?.project == "helper-project" },
               "the helper's Stop event shows the turn as done")
+        // an inbox no app watches, as when Notched is not running
+        let unwatched = output.appendingPathComponent("unwatched-inbox", isDirectory: true)
+        func unwatchedFiles() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: unwatched.path)) ?? [] }
+        _ = hook(#"{"session_id":"helper-end","hook_event_name":"UserPromptSubmit","prompt":"hi"}"#, in: unwatched)
+        check(unwatchedFiles() == ["claude-helper-end.json"], "the helper keeps a record while Notched is not running")
+        _ = hook(#"{"session_id":"helper-end","hook_event_name":"SessionEnd"}"#, in: unwatched)
+        check(unwatchedFiles().isEmpty, "the helper deletes the record itself when the session ends")
         let junk = hook("not json")
         check(junk?.status == 0 && junk?.stdout.isEmpty == true, "a malformed payload still exits 0 silently")
 
@@ -561,6 +569,18 @@ enum SelfTest {
             try "gitdir: \(worktree.path)\n".write(to: repository.appendingPathComponent(".worktrees/flow-all/.git"),
                                                   atomically: true, encoding: .utf8)
         } catch { check(false, "write the worktree fixture: \(error.localizedDescription)") }
+        // a sparse file, so it takes no disk
+        let bloated = output.appendingPathComponent("projects/Bloated", isDirectory: true)
+        do {
+            let git = bloated.appendingPathComponent(".git", isDirectory: true)
+            try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
+            try Data("ref: refs/heads/main".utf8).write(to: git.appendingPathComponent("HEAD"))
+            let head = try FileHandle(forWritingTo: git.appendingPathComponent("HEAD"))
+            try head.truncate(atOffset: 50_000_000)
+            try head.close()
+        } catch { check(false, "write the bloated repository: \(error.localizedDescription)") }
+        let place = AgentInbox.place(of: bloated.path)
+        check(place?.project == "Bloated" && (place?.branch?.utf8.count ?? 0) <= 4096, "only the start of a huge HEAD is read")
         let deep = "Flotion/.worktrees/flow-all/Packages/FlotionKit"
         record("terminal", .working, project: deep, detail: "swift test")
         check(await waitFor { visible("terminal")?.project == "Flotion" && visible("terminal")?.branch == "feat/flow-all" },

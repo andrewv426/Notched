@@ -218,7 +218,7 @@ final class AgentInbox {
             if FileManager.default.fileExists(atPath: git.path, isDirectory: &isDirectory) {
                 if !isDirectory.boolValue {
                     let prefix = "gitdir: "
-                    guard let pointer = try? String(contentsOf: git, encoding: .utf8), pointer.hasPrefix(prefix) else { return nil }
+                    guard let pointer = readStart(of: git), pointer.hasPrefix(prefix) else { return nil }
                     let path = pointer.dropFirst(prefix.count).trimmingCharacters(in: .whitespacesAndNewlines)
                     git = URL(fileURLWithPath: path, isDirectory: true, relativeTo: folder).standardizedFileURL
                     // a worktree's lives in its repository, at <repository>/.git/worktrees/<name>
@@ -227,13 +227,20 @@ final class AgentInbox {
                     }
                 }
                 let prefix = "ref: refs/heads/"
-                let head = try? String(contentsOf: git.appendingPathComponent("HEAD"), encoding: .utf8)
+                let head = readStart(of: git.appendingPathComponent("HEAD"))
                 let branch = head.flatMap { $0.hasPrefix(prefix) ? $0.dropFirst(prefix.count).trimmingCharacters(in: .newlines) : nil }
                 return GitPlace(project: folder.lastPathComponent, branch: branch)
             }
             folder.deleteLastPathComponent()
         }
         return nil
+    }
+
+    /// The first 4 KB of a file in a repository, which someone else may have written and made huge.
+    private nonisolated static func readStart(of file: URL) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 4096)).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// One exit watch per running agent process, so a killed agent leaves the notch at once.
