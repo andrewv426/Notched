@@ -36,7 +36,8 @@ enum TestHost {
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
                      ask: { dialogs.append($0); return answer },
-                     hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems)
+                     hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems,
+                     isNew: !isLiveMedia, welcomed: { toursFinished += 1 })
     }
 
     /// The home folder `agent-hooks.sh` sees.
@@ -47,6 +48,7 @@ enum TestHost {
     private(set) static var dialogs: [SetupDialog] = []
     static var answer = SetupDialog.Button.cancel
     static let loginItems = LoginItemsStandIn()
+    private(set) static var toursFinished = 0
 
     final class LoginItemsStandIn: LoginItems {
         var status = LoginItem.off

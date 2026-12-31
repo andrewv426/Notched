@@ -131,6 +131,33 @@ enum SelfTest {
         // the two "keeps moving" checks only prove something about Reduce Motion where it is on
         log.append("note Reduce Motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
 
+        // MARK: The tour of a first launch, on a Mac without agents
+
+        check(await waitFor { state.welcome != nil } && state.welcome?.step == .hello && state.layout == .expanded,
+              "a first launch opens the notch on the tour")
+        controller.send(.pointerMoved(farAway, dragging: false))
+        controller.send(.pointerDown(farAway))
+        await pause(1)
+        check(state.welcome?.step == .hello && panel.ignoresMouseEvents,
+              "it stays open with the pointer away, and lets clicks elsewhere through")
+        if let pixels = snapshot("00-tour-hello") {
+            check(pixels.share(of: accent) > 0 && pixels.opaqueShare > expandedShare * 0.8, "the tour's first step is drawn")
+        }
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .focus && dial() != nil, "its second step has a dial to drag")
+        _ = snapshot("00-tour-focus")
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .music, "then music")
+        _ = snapshot("00-tour-music")
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .ready, "with no agent on this Mac it does not offer to connect one")
+        check(TestHost.toursFinished == 0, "and until the end it counts as not seen")
+        controller.send(.welcome(.next))
+        check(state.layout == .dormant && TestHost.toursFinished == 1, "Done closes the notch, and the tour counts as seen")
+
         // MARK: Launch
 
         check(state.layout == .dormant, "launches closed and idle")
@@ -929,12 +956,12 @@ enum SelfTest {
         }
         controller.send(.nowPlaying(song("Menu Song")))
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
               "the menu lists its items in order while something plays, got \(menu()?.items.map(\.title) ?? [])")
         controller.send(.nowPlaying(nil))
         _ = await waitFor { state.media.nowPlaying == nil }
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
               "with nothing playing it has no Stop Playback, got \(menu()?.items.map(\.title) ?? [])")
 
         // The real script from the app, against a home folder in the output directory.
@@ -1049,6 +1076,56 @@ enum SelfTest {
               "on a disk image the item is greyed out and says why")
         controller.setup.toggleOpenAtLogin()
         check(login.status == .unavailable && TestHost.dialogs.count == shown + 1, "and nothing registers it from there")
+
+        // the same copy on a disk image, with the broken file from above still there
+        choose("Show Welcome")
+        check(await waitFor { state.welcome?.step == .move }, "Show Welcome brings the tour back, and on a disk image it asks to be moved first")
+        await pause(1)
+        _ = snapshot("20-tour-move")
+        login.status = .off
+        controller.setup.willOpen()
+        controller.send(.welcome(.skip))
+        controller.send(.welcome(.next))
+        await pause(1)
+        let length = state.focusLength.seconds
+        if let view = dial() {
+            drag(view, by: -5 * (state.activeRect.width - 40) / 40)
+            check(state.focusLength.seconds == length + 5 * 60, "the tour's dial sets the length of a focus, got \(state.focusLength.seconds / 60)")
+        } else {
+            check(false, "the tour shows its dial")
+        }
+        controller.send(.welcome(.next))
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .agents(showingFiles: false) && state.welcome?.setup.agents == [.claude, .codex],
+              "with agents on this Mac it offers to connect exactly those")
+        _ = snapshot("20-tour-agents")
+        let short = state.activeRect.height, unconnected = inHome()
+        controller.send(.welcome(.toggleFiles))
+        await pause(1)
+        check(state.activeRect.height > short && g.canvas.contains(state.activeRect), "Details unfolds the panel to name the files")
+        _ = snapshot("20-tour-files")
+        check(inHome() == unconnected, "and nothing is written before Connect")
+        let dialogs = TestHost.dialogs.count
+        controller.send(.welcome(.next))
+        check(state.welcome?.step == .connecting, "Connect starts adding the hooks")
+        check(await waitFor(10) { TestHost.dialogs.count > dialogs } && TestHost.dialogs.last?.title == "Could Not Add Hooks"
+              && state.welcome?.step == .agents(showingFiles: false), "a broken file shows the script's error, and Connect is there to try again")
+        try? Data("{}".utf8).write(to: hooks)
+        controller.send(.welcome(.next))
+        await pause(0.5)
+        _ = snapshot("20-tour-connecting")
+        check(await waitFor(10) { if case .connected = state.welcome?.step { true } else { false } } && trustedHooks() == 9
+              && (try? String(contentsOf: settings, encoding: .utf8))?.contains("notched-agent") == true,
+              "then it adds the hooks and Codex trusts them")
+        await pause(1.2)
+        _ = snapshot("20-tour-connected")
+        controller.send(.welcome(.next))
+        await pause(1)
+        _ = snapshot("20-tour-ready")
+        check(login.status == .off, "Open at login is off until the user turns it on")
+        controller.send(.welcome(.next))
+        check(state.layout == .dormant && TestHost.toursFinished == 2, "and Done closes it again")
 
         if let problem = TestHost.savedWindowProblem() {
             check(false, problem)

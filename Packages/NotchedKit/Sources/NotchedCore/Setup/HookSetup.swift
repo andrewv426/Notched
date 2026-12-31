@@ -54,6 +54,25 @@ public struct HookSetup: Equatable, Sendable {
         files.first { $0.agent == .codex }.map { ($0.path as NSString).deletingLastPathComponent + "/config.toml" }
     }
 
+    /// Every file that adding the hooks changes, by the short names the user knows.
+    public var paths: [String] {
+        files.flatMap { [$0.path] + ($0.agent == .codex ? [codexSettings].compactMap(\.self) : []) }.map(short)
+    }
+
+    /// What the welcome tour says it will do, before the user agrees to it.
+    public var offer: String {
+        let codex = agents.contains(.codex)
+        guard agents.count > 1 else {
+            return codex ? "Adds a hook to Codex and approves it there." : "Adds a hook to \(agents.first?.name ?? "it")."
+        }
+        return "Adds a hook to each" + (codex ? " and approves it in Codex." : ".")
+    }
+
+    /// Whether the hooks still wait for the user in Codex, after a run that added them.
+    public func needsReviewInCodex(after run: HookRun) -> Bool {
+        agents.contains(.codex) && !run.output.contains("approved the hooks in Codex")
+    }
+
     /// The first dialog. It has Add and Remove only when there is a file to change.
     public var question: SetupDialog {
         if let error {
@@ -102,7 +121,7 @@ public struct HookSetup: Equatable, Sendable {
         case .install:
             return SetupDialog(changed == nil ? "Hooks Already Added" : "Hooks Added", [
                 changed ?? "Every file already had the hooks, so nothing was changed.",
-                agents.contains(.codex) && !run.output.contains("approved the hooks in Codex")
+                needsReviewInCodex(after: run)
                     ? "Codex runs new hooks only after you trust them. Start codex in a terminal, type /hooks, and trust the Notched entries." : nil,
                 "If an agent that is already open does not show up in the notch, restart it.",
             ])

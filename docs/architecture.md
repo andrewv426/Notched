@@ -60,6 +60,8 @@ flowchart LR
   SS -- ".system(reading)" --> C
   S -- "statusPace" --> SS
   V -- "right-click menu" --> SU[SetupMenu]
+  S -- "welcome.request" --> SU
+  SU -- ".welcome(.hooksAdded)" --> C
   SU -- "agent-hooks.sh list / install / uninstall" --> HF[(Each agent's hooks file)]
   SU -- "register / unregister" --> LI[macOS login items]
   S -. "observed" .-> V
@@ -75,7 +77,7 @@ flowchart LR
 
 **A fixed canvas.** The panel's frame is the union of every layout's rect and changes only when screens change. SwiftUI springs the black shape inside it. Click-through is `ignoresMouseEvents = !capturesPointer`, and one rect per layout answers both "is the pointer on the notch?" and "does the window take this click?".
 
-**Endless animations are layers.** The working dial, the music bars and the ring round what waits for you never stop while they show, so they are Core Animation layers (`LoopView` in `Notches.swift`) that the window server plays. As SwiftUI animations they redrew the whole notch from this app for every frame. Nothing in the closed notch uses `Canvas` either: one on screen keeps about 115 MB of GPU memory.
+**Endless animations are layers.** The working dial, the music bars and the ring round what waits for you never stop while they show, so they are Core Animation layers (`LoopView` in `Notches.swift`) that the window server plays. As SwiftUI animations they redrew the whole notch from this app for every frame, which only the tour does, for the seconds its waveform or its rings move. Nothing in the closed notch uses `Canvas` either: one on screen keeps about 115 MB of GPU memory.
 
 **The panel is never key.** It never takes keystrokes from the app in front. Lengths are set with the pointer: `DurationDial` takes drags and scroll events in one AppKit view, because SwiftUI has no scroll-wheel gesture, and sends `.setLength`. `TapeDetent` in the package decides the light detent a finger meets at every fifth minute and how large a five is drawn; wheel clicks and accessibility steps skip the detent. A drag that began on the open notch holds it open even when it leaves the shape.
 
@@ -95,13 +97,15 @@ flowchart LR
 
 **By app, read ahead.** A second click on a figure, or By app, shows who is using it. `usageRequest` is the picked metric while the Status page shows and nil otherwise, so the view opens on figures, and leaving the page or the notch stops the reading. `SystemStatus` keeps the last board of each metric, so coming back to one shows its last rows until the next reading replaces them. `AppUsageReader` gets each category where macOS gives it to an ordinary app: processor time from `ps`, footprints from `proc_pid_rusage` and `top`, processor energy from `proc_pid_rusage`, traffic per connection from `nettop`, and app sizes from Spotlight. The three tools are setuid or entitled, so they see root's processes; energy covers only the user's own. A process counts toward the outermost app bundle its program is in, or else the app macOS holds responsible for it. macOS's own daemons and agents are one row, so the list reads as apps. `AppUsageBoard` (in the package) turns two readings into ranked rows. Readings come every 5 s, and once for storage; a rate's second reading comes after 1 s. `top` takes about 0.7 s of CPU a run, so it runs at most once a minute and only for other users' processes; the user's own are read fresh every time. Not available without a new permission or root: power drawn by the screen, GPU or radios, and app data on disk.
 
-**Setup is two items in the right-click menu.** They change things outside the notch and nothing in the notch depends on them, so they do not go through `NotchState`. `SetupMenu` (in `App/Setup`) carries out what the user picks, and `HookSetup` and `LoginItem` (in the package) decide what is offered and what every dialog says.
+**The tour is one value that holds the notch open.** `Welcome` stands in for the pages while it is there. `Surface.hold()` keeps the notch open without the pointer, and closing the notch is what ends the tour, so there is no way to have one without the other. Its two buttons are two events (`.next`, `.skip`), and Connect turns into `welcome.request`, which `SetupMenu` carries out as `MediaSink` does a media command. Only the view knows that the steps share one row of marks: each mark has a place in every step, so the ruler becomes the waveform and then a ring round each agent. It shows once. The `welcomed` flag, set when the tour ends, is the only preference Notched stores.
+
+**Setup is two items in the right-click menu,** which the tour offers as well. They change things outside the notch and none of its pages depends on them, so what they do is not kept in `NotchState`. `SetupMenu` (in `App/Setup`) carries out what the user picks, and `HookSetup` and `LoginItem` (in the package) decide what is offered and what every dialog says.
 
 - `Set Up Coding Agents…` runs the app's own copy of `Scripts/agent-hooks.sh`, with `NOTCHED_APP` set to the running app, so a downloaded copy and a checkout change files with the same code. `list` prints the agents found, their files, and whether each has the hooks. The dialog names them, and only `Add Hooks` or `Remove Hooks` runs `install` or `uninstall`, for exactly those agents. The script works out every file before it writes the first one, so one broken file leaves all of them as they were. Codex runs a hook only once it is trusted, so the script has the helper ask Codex itself (`codex app-server`: `hooks/list`, then `config/batchWrite`) to trust the hooks that run exactly the installed command (`CodexTrust`). Hashing the hooks and editing `config.toml` here instead would break with any change in how Codex does it. A Codex that is missing, too old or managed leaves its own `/hooks` step, which the dialog then explains. It writes the helper's bytes fresh instead of with `cp`, which would carry a download's quarantine flag along. When no hooks are left, the helper goes, and the session records it wrote go with it. The app's environment has no variable set only in a shell, such as `CODEX_HOME`, so the dialog names each file it would change.
 - `Open at Login` is `SMAppService.mainApp`. Only macOS stores the setting. The hosting view asks for it each time the menu opens, because it can change in System Settings and SwiftUI would otherwise show the menu it built last. If macOS wants the user's approval, a dialog leads to System Settings. A copy on a read-only volume, or run from the place macOS moves a downloaded app to (App Translocation), would not be there at the next login, so its item is greyed out and says to move Notched to Applications.
 - Dialogs are plain `NSAlert`s. They open from a run loop block, not from a task: a modal loop inside a task holds the main queue, and the timer's alarm with it.
 
-Deliberately not done: multiple timers, persistence across relaunch, a settings window.
+Deliberately not done: multiple timers, persistence of timers across relaunch, a settings window.
 
 ## Synthesis decision
 

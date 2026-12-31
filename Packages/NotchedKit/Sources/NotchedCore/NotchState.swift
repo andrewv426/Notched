@@ -53,6 +53,9 @@ public enum NotchEvent: Equatable, Sendable {
     /// Who is using it, as just read.
     case usage(UsageReading)
 
+    /// The tour of a first launch.
+    case welcome(WelcomeAction)
+
     case screensChanged(NotchGeometry)
     /// "Time has passed." Sent by the deadline alarm and on wake from sleep. It does nothing by
     /// itself; it exists to trigger the settle that follows every event.
@@ -96,9 +99,9 @@ public enum WingContent: Equatable, Sendable {
 
 /// The whole app as one value. `reduce` is the only mutator. Every side effect is a projection the
 /// shell matches after each event (`layout`, `nextDeadline`, `capturesPointer`,
-/// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`): there are no
-/// effect values and no callbacks out of the domain, so replaying an event or reconciling twice
-/// converges.
+/// `ringing`, `statusPace`, `agents.focusRequest`, `media.request`, `saving.request`,
+/// `welcome.request`): there are no effect values and no callbacks out of the domain, so replaying an
+/// event or reconciling twice converges.
 public struct NotchState: Equatable, Sendable {
     public private(set) var countdown: Countdown
     public private(set) var surface: Surface
@@ -119,6 +122,8 @@ public struct NotchState: Equatable, Sendable {
     /// Chosen each time the notch opens: the page of whatever the wings showed (agents calling for
     /// the user, or music), otherwise the timer.
     public private(set) var page: PanelPage
+    /// The tour, in place of the pages. Only while the notch is open.
+    public private(set) var welcome: Welcome?
     /// How tall the Agents page is below the notch. It fits the list when the page opens, then only
     /// grows: a row cleared under the pointer must not pull the panel out from under it.
     private var agentsBody: CGFloat = 0
@@ -220,6 +225,14 @@ public struct NotchState: Equatable, Sendable {
             if surface.isOpen, page == .status { system.showUsage(shows) }
         case .usage(let reading):
             system.report(reading, at: now)
+        case .welcome(.begin(let setup, let staysHere)):
+            welcome = Welcome(setup: setup, staysHere: staysHere)
+            page = .timer
+            // its dial sets the length of a focus
+            if countdown.acceptsNewDuration { selection = .focus }
+            surface.hold()
+        case .welcome(let action):
+            if welcome?.perform(action) == false { surface.close() }
         case .screensChanged(let g):
             geometry = g
         case .tick:
@@ -232,7 +245,8 @@ public struct NotchState: Equatable, Sendable {
         surface.settle(at: now)
         agents.settle(at: now)
         media.settle(at: now)
-        if surface.isOpen, !wasOpen {
+        if !surface.isOpen { welcome = nil }
+        if surface.isOpen, !wasOpen, welcome == nil {
             page = clickedPage ?? wings.first?.page ?? .timer
             if page == .timer { countdown.acknowledge() }
         }
@@ -279,6 +293,7 @@ public struct NotchState: Equatable, Sendable {
     public var activeRect: CGRect {
         let layout = layout
         if layout == .expanded {
+            if let welcome { return geometry.panel(body: welcome.body) }
             switch page {
             case .agents: return geometry.panel(body: agentsBody)
             case .status: return geometry.panel(body: NotchGeometry.Metrics.statusBody)

@@ -10,12 +10,14 @@ A timer that lives in your MacBook's notch.
 - **The ruler.** An open run is a row of notches, about one a minute, with a taller one on round minutes. The orange notch is now.
 - **Pomodoro.** A break follows each focus, a fifth as long (10 minutes after a 50, 5 after a 25) unless you set your own. When a phase ends, the next one is already selected, so starting it is one click.
 - **Done.** Silent: the dial turns orange and pulses until you open the notch.
-- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's mark, the project (the repository, also from inside a worktree), the Git branch when available, and a short activity detail. A session with subagents shows how many it has beside a branch icon, orange when one needs you; click the count to unfold them. One that needs you shows even while they are folded. Click a row to bring that agent's app forward.
+- **Coding agents.** The notch counts working sessions and sessions that need review. The Agents panel groups Claude Code, Codex, Cursor and Antigravity sessions under Needs you, Working and Completed. Rows show the agent's logo, the project (the repository, also from inside a worktree), the Git branch when available, and a short activity detail. A session with subagents shows how many it has beside a branch icon, orange when one needs you; click the count to unfold them. One that needs you shows even while they are folded. Click a row to bring that agent's app forward.
 - **Music.** While something plays (Spotify, Music, a browser tab), the closed notch shows artwork and a moving waveform. When the timer and agents both have something to show, music is available from its tab in the expanded notch. The music page offers playback, seeking and volume controls. Paused music stays in the wings for 5 seconds when there is room for music.
 - **Save to a playlist (yt-rust).** While [yt-rust](https://github.com/andrewv426/yt-rust) plays, the music page has a save button beside the player's name. It lists your YouTube playlists; pick one and yt-rust adds the song. yt-rust does the saving with its own Google sign-in, so Notched holds no credential. Other players, including YouTube Music in a browser, do not get the button: their now-playing report has no video id.
 - **Your Mac.** The Status page shows CPU, memory, power, storage and network. Pick one for its last five minutes and its details, such as load per kind of core, swap, battery health, or the watts the whole Mac draws. A figure turns orange only when it needs you: the Mac runs hot, memory is critically short, the battery is at 10% or less, or the disk has under 5% free. Choose **By app** to see which apps are using it, largest first, with helper processes counted under their app and macOS's own as one row.
 - Without a notch (an external display, a closed lid), it lives in a small pill at the top centre of the screen.
 - Sleep does not pause the timer: 25 minutes means 25 real minutes.
+
+The first launch opens the notch on a short tour. Its last steps offer to connect the coding agents found on your Mac and to open Notched at login; both stay off until you choose them. Right-click the open notch and choose `Show Welcome` to see it again.
 
 Right-click the open notch to stop playback or quit.
 
@@ -92,7 +94,7 @@ Every `./Scripts/verify.sh` run also builds a Release app, wraps it in `.build/N
 ```
 App/                        the macOS app
   Notch/                    controller, panel, pages, and the shared look (Style, Glyph, Notches)
-  Agents/                   the agent inbox watcher and the focuser
+  Agents/                   the agent inbox watcher, the focuser and the agents' logos
   Media/                    the now-playing source, the Mac's volume, artwork, the command sink
   System/                   reads the Mac's load, memory, power, storage and traffic
   AppIcon.icon              the app icon; open it in Icon Composer
@@ -103,6 +105,7 @@ Packages/NotchedKit/
   Sources/NotchedCore/      every rule: countdown, phases, opening, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
+Vendor/AgentLogos/          where the logos come from, and their license
 Scripts/                    verify.sh, verify-lineage.sh, selftest.sh, vm-selftest.sh, agent-hooks.sh, agent-hooks-live.sh, fixture-player/
 docs/architecture.md        how the pieces fit, and why
 ```

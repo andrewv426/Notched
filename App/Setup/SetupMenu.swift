@@ -3,15 +3,17 @@ import NotchedCore
 import Observation
 import ServiceManagement
 
-/// The two setup items of the right-click menu. It shows the dialogs `HookSetup` and `LoginItem` word,
-/// and runs what the user picks. Nothing is written or registered before that.
+/// The two setup items of the right-click menu, which the welcome tour offers too. It shows the dialogs
+/// `HookSetup` and `LoginItem` word, and runs what the user picks. Nothing is written or registered
+/// before that.
 @MainActor
 @Observable
 final class SetupMenu {
-    /// What macOS answered when the menu last opened. Only the menu reads it.
+    /// What macOS answered when the menu last opened or the tour began.
     private(set) var login = LoginItem.off
     @ObservationIgnored private let options: ShellOptions
     @ObservationIgnored private var isAsking = false
+    @ObservationIgnored private var adding: HookSetup?
 
     init(options: ShellOptions) {
         self.options = options
@@ -32,12 +34,35 @@ final class SetupMenu {
     }
 
     private func askAboutHooks() async {
-        let script = HookScript(environment: options.hooksEnvironment)
-        let setup = HookSetup(listing: await script.run(["list"]), home: options.hooksEnvironment["HOME"] ?? "")
+        let setup = await look()
         guard let action = setup.action(for: await options.ask(setup.question)) else { return }
-        // by name, so an agent that was not in the dialog is never changed
-        let run = await script.run([action.rawValue] + setup.agents.map(\.rawValue))
-        _ = await options.ask(setup.result(of: action, run))
+        _ = await options.ask(setup.result(of: action, await run(action, for: setup)))
+    }
+
+    /// The agents on this Mac and their files.
+    func look() async -> HookSetup {
+        HookSetup(listing: await HookScript(environment: options.hooksEnvironment).run(["list"]),
+                  home: options.hooksEnvironment["HOME"] ?? "")
+    }
+
+    /// By name, so an agent that the user was not shown is never changed.
+    private func run(_ action: HookSetup.Action, for setup: HookSetup) async -> HookRun {
+        await HookScript(environment: options.hooksEnvironment).run([action.rawValue] + setup.agents.map(\.rawValue))
+    }
+
+    /// Adds the hooks once the tour asks for it, and hands back how that went.
+    func reflect(_ request: HookSetup?, done: @escaping (HookRun) -> Void) {
+        guard request != adding else { return }
+        adding = request
+        guard let request else { return }
+        Task {
+            // it takes a moment at most. The rings on screen need one turn to be seen
+            async let turn: Void? = try? Task.sleep(for: .seconds(1))
+            let run = await run(.install, for: request)
+            _ = await turn
+            done(run)
+            if !run.succeeded { _ = await options.ask(request.result(of: .install, run)) }
+        }
     }
 
     func toggleOpenAtLogin() {
