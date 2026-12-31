@@ -580,6 +580,73 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 }
 
+@Suite final class Places {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("places-\(UUID().uuidString)", isDirectory: true)
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    @discardableResult
+    private func folder(_ path: String) throws -> String {
+        let folder = root.appendingPathComponent(path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.path
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        try Data(text.utf8).write(to: root.appendingPathComponent(path))
+    }
+
+    @Test func aFolderInARepositoryIsNamedByItAndItsBranch() throws {
+        let deep = try folder("Shop/Sources/Cart")
+        try folder("Shop/.git")
+        try write("ref: refs/heads/feat/cart\n", to: "Shop/.git/HEAD")
+        let place = GitPlace(of: deep)
+        #expect(place?.project == "Shop" && place?.branch == "feat/cart")
+    }
+
+    @Test func aWorktreeIsNamedByItsRepository() throws {
+        let deep = try folder("Shop/.worktrees/cart/Sources")
+        try folder("Shop/.git/worktrees/cart")
+        try write("ref: refs/heads/feat/cart\n", to: "Shop/.git/worktrees/cart/HEAD")
+        try write("gitdir: ../../.git/worktrees/cart\n", to: "Shop/.worktrees/cart/.git")
+        let place = GitPlace(of: deep)
+        #expect(place?.project == "Shop" && place?.branch == "feat/cart")
+    }
+
+    @Test func aDetachedHeadHasNoBranch() throws {
+        let shop = try folder("Shop")
+        try folder("Shop/.git")
+        try write("a41d1c6f8be053d6b1c3981d3605c1a63b0836c4\n", to: "Shop/.git/HEAD")
+        let place = GitPlace(of: shop)
+        #expect(place?.project == "Shop" && place?.branch == nil)
+    }
+
+    @Test func aFolderOutsideARepositoryIsNoPlace() throws {
+        #expect(GitPlace(of: try folder("Notes")) == nil)
+    }
+
+    @Test func onlyTheStartOfAHugeHeadIsRead() throws {
+        let shop = try folder("Shop")
+        try folder("Shop/.git")
+        try write("ref: refs/heads/main", to: "Shop/.git/HEAD")
+        // a sparse file, so it takes no disk
+        let head = try FileHandle(forWritingTo: root.appendingPathComponent("Shop/.git/HEAD"))
+        try head.truncate(atOffset: 50_000_000)
+        try head.close()
+        #expect(try #require(GitPlace(of: shop)?.branch).utf8.count <= 4096)
+    }
+
+    @Test func aRecordsRepositoryNamesItsSession() {
+        var record = AgentRecord(tool: .claude, session: "s", cwd: "/src/Shop/Sources", status: .working, toolName: nil,
+                                 since: wall0, updated: wall0, ended: false, pid: 1, pidStart: 1, host: nil)
+        #expect(AgentSession(record: record, liveness: .alive, wallNow: wall0, now: t0).project == "Sources")
+        record.project = "Shop"
+        record.branch = "main"
+        let session = AgentSession(record: record, liveness: .alive, wallNow: wall0, now: t0)
+        #expect(session.project == "Shop" && session.branch == "main")
+    }
+}
+
 @Suite struct SubagentsInTheNotch {
     private func child(_ name: String, _ status: AgentStatus, of parent: String = "p", since: Double = 1,
                        detail: String? = "npm test") -> AgentSession {

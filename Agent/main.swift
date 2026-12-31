@@ -28,13 +28,16 @@ let records = HookMapping.writes(input, context: context, wallNow: Date().timeIn
 }
 
 let manager = FileManager.default
-for record in records {
+for var record in records {
     guard let name = AgentRecord.fileName(tool: tool, session: record.session) else { continue }
     // the app would delete it, but it may not be running, and the record quotes the prompt
     if record.ended {
         unlink(inbox.appendingPathComponent(name).path)
         continue
     }
+    let place = record.cwd.flatMap(GitPlace.init)
+    record.project = place?.project
+    record.branch = place?.branch
     guard let data = try? JSONEncoder().encode(record) else { continue }
     try? manager.createDirectory(at: inbox, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
     // A dot file, so the app's scan never reads a half-written record.
