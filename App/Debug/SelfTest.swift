@@ -936,9 +936,40 @@ enum SelfTest {
               "the dialog names the agents found and their files, got \(question?.text ?? "none")")
         check(inHome() == untouched, "Cancel changes nothing")
 
+        // Codex's program, as far as the helper talks to it: every hook in the file, trusted or not.
+        let fake = #"""
+        #!/usr/bin/perl
+        use strict; use JSON::PP; $| = 1;
+        my ($home, %trust) = "$ENV{HOME}/.codex";
+        sub slurp { local $/; open my $f, "<", shift or return ""; <$f> }
+        while (<STDIN>) {
+          my $m = decode_json($_); my $result = {};
+          %trust = map { /^(\S+) (\S+)$/ ? ($1, $2) : () } split /\n/, slurp("$home/config.toml");
+          if ($m->{method} eq "hooks/list") {
+            print encode_json({method => "news", params => {}}), "\n";
+            my $all = decode_json(slurp("$home/hooks.json") || "{}")->{hooks} // {};
+            $result = {data => [{hooks => [map { my $e = $_; my $h = $all->{$e}[0]{hooks}[0];
+              {key => $e, command => $h->{command}, source => "user", currentHash => "hash-$e",
+               trustStatus => ($trust{$e} // "") eq "hash-$e" ? "trusted" : "untrusted"} } sort keys %$all]}]};
+          } elsif ($m->{method} eq "config/batchWrite") {
+            for my $edit (@{$m->{params}{edits}}) {
+              if ($edit->{keyPath} =~ /^hooks\.state\."(.*)"$/) { delete $trust{$1} }
+              else { $trust{$_} = $edit->{value}{$_}{trusted_hash} for keys %{$edit->{value}} }
+            }
+            open my $f, ">", "$home/config.toml"; print $f "$_ $trust{$_}\n" for sort keys %trust;
+          }
+          print encode_json({id => $m->{id}, result => $result}), "\n" if $m->{id};
+        }
+        """#
+        let trusted = home.appendingPathComponent(".codex/config.toml")
+        func trustedHooks() -> Int { (try? String(contentsOf: trusted, encoding: .utf8))?.split(separator: "\n").count ?? 0 }
+        let unasked = await setUp(.addHooks, dialogs: 2)
+        check(unasked?.title == "Hooks Added" && unasked?.text.contains("type /hooks") == true && trustedHooks() == 0,
+              "Add Hooks without Codex's program explains its trust step, got \(unasked.map { "\($0)" } ?? "none")")
+        manager.createFile(atPath: TestHost.codex.path, contents: Data(fake.utf8), attributes: [.posixPermissions: 0o755])
         let added = await setUp(.addHooks, dialogs: 2)
-        check(added?.title == "Hooks Added" && added?.text.contains("/hooks") == true,
-              "Add Hooks reports the change and Codex's trust step, got \(added.map { "\($0)" } ?? "none")")
+        check(added?.title == "Hooks Added" && added?.text.contains("/hooks,") == false && trustedHooks() == 9,
+              "with it, Codex trusts all nine hooks and no step is left, got \(trustedHooks()), \(added.map { "\($0)" } ?? "none")")
         check([settings, hooks].allSatisfy { (try? String(contentsOf: $0, encoding: .utf8))?.contains("notched-agent") == true },
               "the hooks are in both files")
         check((try? Data(contentsOf: installedHelper)) == (try? Data(contentsOf: helper)) && manager.isExecutableFile(atPath: installedHelper.path),
@@ -952,6 +983,7 @@ enum SelfTest {
         check(removed?.title == "Hooks Removed" && removed?.text.contains("were deleted") == true && !manager.fileExists(atPath: record.path),
               "Remove Hooks reports the change and deletes the saved session records")
         func json(_ data: Data?) -> NSDictionary? { data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
+        check(trustedHooks() == 0, "and Codex forgets that it trusted them")
         check(json(try? Data(contentsOf: settings)) == json(byHand) && !manager.fileExists(atPath: installedHelper.path),
               "the settings are as they were by hand, and the helper is gone")
 

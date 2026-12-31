@@ -36,11 +36,13 @@ enum TestHost {
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
                      ask: { dialogs.append($0); return answer },
-                     hooksEnvironment: ["HOME": home.path], loginItems: loginItems)
+                     hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems)
     }
 
     /// The home folder `agent-hooks.sh` sees.
     static let home = output.appendingPathComponent("home", isDirectory: true)
+    /// Stands in for Codex's program. The test writes it, so the user's own Codex is never asked.
+    static let codex = output.appendingPathComponent("codex")
     /// The dialogs a test run would have shown, and the button it presses in each.
     private(set) static var dialogs: [SetupDialog] = []
     static var answer = SetupDialog.Button.cancel
