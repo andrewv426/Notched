@@ -913,6 +913,111 @@ enum SelfTest {
         controller.send(.screensChanged(g))
         check(panel.frame == g.canvas, "and back")
 
+        // MARK: Right-click menu
+
+        /// The menu a right click on the notch would open. It is only built, never shown.
+        func menu() -> NSMenu? {
+            NSEvent.mouseEvent(with: .rightMouseDown, location: panel.convertPoint(fromScreen: CGPoint(x: g.notch.midX, y: g.notch.midY)),
+                               modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1).flatMap { panel.contentView?.menu(for: $0) }
+        }
+        func choose(_ title: String) {
+            guard let menu = menu(), let index = menu.items.firstIndex(where: { $0.title == title && $0.isEnabled }) else {
+                return check(false, "the menu offers \(title)")
+            }
+            menu.performActionForItem(at: index)
+        }
+        controller.send(.nowPlaying(song("Menu Song")))
+        await pause(0.3)
+        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Quit Notched"],
+              "the menu lists its items in order while something plays, got \(menu()?.items.map(\.title) ?? [])")
+        controller.send(.nowPlaying(nil))
+        _ = await waitFor { state.media.nowPlaying == nil }
+        await pause(0.3)
+        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Quit Notched"],
+              "with nothing playing it has no Stop Playback, got \(menu()?.items.map(\.title) ?? [])")
+
+        // The real script from the app, against a home folder in the output directory.
+        let home = TestHost.home, manager = FileManager.default
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        let hooks = home.appendingPathComponent(".codex/hooks.json")
+        let installedHelper = home.appendingPathComponent("Library/Application Support/Notched/bin/notched-agent")
+        func inHome() -> [String: Data] {
+            (manager.enumerator(atPath: home.path)?.allObjects as? [String] ?? []).reduce(into: [:]) {
+                $0[$1] = (try? Data(contentsOf: home.appendingPathComponent($1))) ?? Data()
+            }
+        }
+        /// Chooses the menu item, presses a button in the first dialog, and returns the last one.
+        func setUp(_ answer: SetupDialog.Button, dialogs: Int) async -> SetupDialog? {
+            let before = TestHost.dialogs.count
+            TestHost.answer = answer
+            choose("Set Up Coding Agents…")
+            guard await waitFor(20, { TestHost.dialogs.count == before + dialogs }) else { return nil }
+            return TestHost.dialogs.last
+        }
+        check(await setUp(.addHooks, dialogs: 1)?.title == "No Coding Agents Found" && inHome().isEmpty,
+              "with no agent in the home folder the dialog says so and nothing is written")
+
+        let byHand = Data(#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#.utf8)
+        for folder in [settings, hooks] {
+            try? manager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try? byHand.write(to: settings)
+        let untouched = inHome()
+        let question = await setUp(.cancel, dialogs: 1)
+        check(question?.text.contains("• Claude Code: ~/.claude/settings.json\n• Codex: ~/.codex/hooks.json\n") == true,
+              "the dialog names the agents found and their files, got \(question?.text ?? "none")")
+        check(inHome() == untouched, "Cancel changes nothing")
+
+        let added = await setUp(.addHooks, dialogs: 2)
+        check(added?.title == "Hooks Added" && added?.text.contains("/hooks") == true,
+              "Add Hooks reports the change and Codex's trust step, got \(added.map { "\($0)" } ?? "none")")
+        check([settings, hooks].allSatisfy { (try? String(contentsOf: $0, encoding: .utf8))?.contains("notched-agent") == true },
+              "the hooks are in both files")
+        check((try? Data(contentsOf: installedHelper)) == (try? Data(contentsOf: helper)) && manager.isExecutableFile(atPath: installedHelper.path),
+              "the installed helper is the one from this app")
+        check(await setUp(.addHooks, dialogs: 2)?.title == "Hooks Already Added", "adding them again changes nothing")
+
+        let record = home.appendingPathComponent("Library/Application Support/Notched/agents/claude-old.json")
+        try? manager.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("{}".utf8).write(to: record)
+        let removed = await setUp(.removeHooks, dialogs: 2)
+        check(removed?.title == "Hooks Removed" && removed?.text.contains("were deleted") == true && !manager.fileExists(atPath: record.path),
+              "Remove Hooks reports the change and deletes the saved session records")
+        func json(_ data: Data?) -> NSDictionary? { data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
+        check(json(try? Data(contentsOf: settings)) == json(byHand) && !manager.fileExists(atPath: installedHelper.path),
+              "the settings are as they were by hand, and the helper is gone")
+
+        try? Data("{ not json".utf8).write(to: hooks)
+        let refused = await setUp(.addHooks, dialogs: 2)
+        check(refused?.title == "Could Not Add Hooks" && refused?.text.contains("~/.codex/hooks.json cannot be changed") == true,
+              "a broken file shows the script's error, got \(refused.map { "\($0)" } ?? "none")")
+        check(json(try? Data(contentsOf: settings)) == json(byHand), "and the other agent's file is left alone")
+
+        let login = TestHost.loginItems
+        func loginItem() -> NSMenuItem? { menu()?.items.first { $0.title == "Open at Login" } }
+        check(loginItem()?.state == .off, "Open at Login starts without a checkmark")
+        choose("Open at Login")
+        check(login.status == .on && loginItem()?.state == .on, "choosing it registers Notched and checks the item")
+        login.status = .off
+        check(loginItem()?.state == .off, "a change made in System Settings shows the next time the menu opens")
+        login.status = .on
+        check(loginItem()?.state == .on, "in both directions")
+        choose("Open at Login")
+        check(login.status == .off && loginItem()?.state == .off, "choosing it again unregisters Notched")
+        login.registered = .needsApproval
+        let shown = TestHost.dialogs.count
+        TestHost.answer = .openSettings
+        choose("Open at Login")
+        check(await waitFor { login.openedSettings == 1 } && TestHost.dialogs.dropFirst(shown).map(\.title) == ["macOS Needs Your Approval"],
+              "when macOS wants approval, a dialog leads to System Settings")
+        check(loginItem()?.state == .off, "and the item stays unchecked")
+        login.status = .unavailable
+        check(loginItem()?.isEnabled == false && loginItem()?.subtitle == "Move Notched to Applications first",
+              "on a disk image the item is greyed out and says why")
+        controller.setup.toggleOpenAtLogin()
+        check(login.status == .unavailable && TestHost.dialogs.count == shown + 1, "and nothing registers it from there")
+
         if let problem = TestHost.savedWindowProblem() {
             check(false, problem)
         } else {

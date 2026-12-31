@@ -14,6 +14,7 @@ struct NotchView: View {
         let state = controller.state
         let rect = state.activeRect
         let isOpen = state.layout == .expanded
+        let login = controller.setup.login
         // closed, the shape swells a little under the pointer to say it can be clicked
         let swell: CGFloat = !isOpen && state.capturesPointer ? 3 : 0
         ZStack(alignment: .top) {
@@ -35,6 +36,12 @@ struct NotchView: View {
             if state.media.nowPlaying != nil {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
             }
+            Button("Set Up Coding Agents…") { controller.setup.setUpAgents() }
+            Toggle(isOn: Binding(get: { login == .on }, set: { _ in controller.setup.toggleOpenAtLogin() })) {
+                Text("Open at Login")
+                if login == .unavailable { Text("Move Notched to Applications first") }
+            }
+            .disabled(login == .unavailable)
             Button("Quit Notched") { NSApp.terminate(nil) }
         }
     }

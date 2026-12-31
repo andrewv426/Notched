@@ -42,6 +42,9 @@ targets:
       # Run by /usr/bin/perl with the framework below; see App/Media/AdapterSource.swift.
       - path: Vendor/MediaRemoteAdapter/bin/mediaremote-adapter.pl
         buildPhase: resources
+      # Run by "Set Up Coding Agents…"; see App/Setup/SetupMenu.swift.
+      - path: Scripts/agent-hooks.sh
+        buildPhase: resources
     dependencies:
       - package: NotchedKit
         product: NotchedCore
