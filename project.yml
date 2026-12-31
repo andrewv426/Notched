@@ -67,6 +67,8 @@ targets:
           - $(SRCROOT)/LICENSE
           - $(SRCROOT)/Vendor/MediaRemoteAdapter/UPSTREAM
           - $(SRCROOT)/Vendor/MediaRemoteAdapter/LICENSE
+          - $(SRCROOT)/Vendor/AgentLogos/UPSTREAM
+          - $(SRCROOT)/Vendor/AgentLogos/LICENSE
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LICENSE.txt
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ThirdPartyNotices.txt
@@ -78,7 +80,10 @@ targets:
             cat "$SCRIPT_INPUT_FILE_1"
             printf '\n'
             cat "$SCRIPT_INPUT_FILE_2"
+            printf '\nThe logos of the coding agents come from this icon set:\n'
+            cat "$SCRIPT_INPUT_FILE_3"
             printf '\n'
+            cat "$SCRIPT_INPUT_FILE_4"
           } >"$SCRIPT_OUTPUT_FILE_1"
     settings:
       base:

@@ -29,6 +29,9 @@ struct ShellOptions {
     var hooksEnvironment = ProcessInfo.processInfo.environment
     /// A test run has a stand-in, so it never registers Notched.
     var loginItems: any LoginItems = SystemLoginItems()
+    /// Whether the user has yet to see the tour. A test run keeps its own note of it.
+    var isNew = !UserDefaults.standard.bool(forKey: "welcomed")
+    var welcomed: @MainActor () -> Void = { UserDefaults.standard.set(true, forKey: "welcomed") }
 }
 
 /// The shell. Holds the one `NotchState`, turns every input into a `NotchEvent`, and after each
@@ -55,6 +58,8 @@ struct ShellOptions {
 ///   agents.focusRequest → Focuser
 ///   media.request    → MediaSink
 ///   saving.request   → YtRustLink (yt-rust's control socket)
+///   welcome.request  → SetupMenu (the hooks script)
+///   welcome ending   → ShellOptions.welcomed
 ///   layout           → SwiftUI, which observes `state` directly
 @MainActor
 @Observable
@@ -116,6 +121,16 @@ final class NotchController {
         inbox.start()
         source?.start()
         volume?.start()
+        if options.isNew { showWelcome() }
+    }
+
+    /// Opens the notch on the tour, once it is known which agents are here.
+    func showWelcome() {
+        Task {
+            let found = await setup.look()
+            setup.willOpen()
+            send(.welcome(.begin(found, staysHere: setup.login != .unavailable)))
+        }
     }
 
     /// Ends the adapter process, which would otherwise outlive the app until its next write.
@@ -153,6 +168,8 @@ final class NotchController {
         focuser.reflect(state.agents.focusRequest)
         media?.reflect(state.media.request)
         link?.reflect(state.saving.request)
+        setup.reflect(state.welcome?.request) { [weak self] in self?.send(.welcome(.hooksAdded($0))) }
+        if old?.welcome != nil, state.welcome == nil { options.welcomed() }
 
         // The shape changed under a cursor that may not have moved: a deadline can shrink it out
         // from under the pointer. Re-sample, or the canvas keeps taking clicks until the next move.

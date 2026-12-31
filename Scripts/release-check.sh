@@ -80,8 +80,10 @@ check_app() {
 
   local resources=$app/Contents/Resources
   cmp -s "$REPO/LICENSE" "$resources/LICENSE.txt" || unsafe "Resources/LICENSE.txt is missing or is not LICENSE"
-  [[ $(cat "$resources/ThirdPartyNotices.txt" 2>/dev/null) == *"$(cat "$REPO/Vendor/MediaRemoteAdapter/LICENSE")"* ]] \
-    || unsafe "Resources/ThirdPartyNotices.txt is missing or lacks Vendor/MediaRemoteAdapter/LICENSE"
+  for file in Vendor/MediaRemoteAdapter/LICENSE Vendor/AgentLogos/LICENSE; do
+    [[ $(cat "$resources/ThirdPartyNotices.txt" 2>/dev/null) == *"$(cat "$REPO/$file")"* ]] \
+      || unsafe "Resources/ThirdPartyNotices.txt is missing or lacks $file"
+  done
 }
 
 # Everything under $1, the disk image's own hidden files included.
