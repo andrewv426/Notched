@@ -59,6 +59,9 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var tool: AgentTool
     public var session: String
     public var cwd: String?
+    /// The Git repository `cwd` is in, and its branch.
+    public var project: String?
+    public var branch: String?
     public var status: AgentStatus
     /// The tool the agent last started, finished or asked about, such as `Bash`.
     public var toolName: String?

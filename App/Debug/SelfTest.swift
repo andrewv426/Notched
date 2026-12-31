@@ -287,16 +287,10 @@ enum SelfTest {
                     promptPreview: String? = nil, detail: String? = nil, branch: String? = nil) {
             let now = Date().timeIntervalSince1970
             let cwd = output.appendingPathComponent("projects/\(project)", isDirectory: true)
-            if let branch {
-                let git = cwd.appendingPathComponent(".git", isDirectory: true)
-                do {
-                    try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
-                    try "ref: refs/heads/\(branch)\n".write(to: git.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
-                } catch { return check(false, "write branch fixture: \(error.localizedDescription)") }
-            }
-            let r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
+            var r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
                                 toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
                                 pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail)
+            r.branch = branch
             guard let name = AgentRecord.fileName(tool: agent, session: session),
                   let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
             do { try data.write(to: inbox.directory.appendingPathComponent(name), options: .atomic) } catch {
@@ -529,26 +523,6 @@ enum SelfTest {
         // blocks (on Notched, a lock, the network), not a slow spawn.
         check(timings.count == 30 && median < 50, "a hook costs the agent under 50 ms (median \(Int(median)) ms)")
 
-        // A folder macOS guards, such as Documents, holds whoever reads it until the user has answered.
-        let guarded = output.appendingPathComponent("guarded-inbox", isDirectory: true)
-        let now = Date().timeIntervalSince1970
-        do {
-            try FileManager.default.createDirectory(at: guarded, withIntermediateDirectories: true)
-            try JSONEncoder().encode(AgentRecord(tool: .claude, session: "guarded", cwd: output.path, status: .working,
-                                                 toolName: nil, since: now, updated: now, ended: false, pid: nil, pidStart: nil, host: nil))
-                .write(to: guarded.appendingPathComponent("claude-guarded.json"))
-        } catch { check(false, "write the guarded record: \(error.localizedDescription)") }
-        var heard: [AgentSession] = []
-        let waiting = AgentInbox(directory: guarded, readPlace: { _ in
-            Thread.sleep(forTimeInterval: 1)
-            return GitPlace(project: "late", branch: "late-answer")
-        }, send: { heard = $0 })
-        let asked = Date()
-        waiting.start()
-        check(heard.count == 1 && Date().timeIntervalSince(asked) < 0.5,
-              "a folder that keeps its reader waiting holds up neither the notch nor the agent's row")
-        check(await waitFor { heard.first?.branch == "late-answer" }, "the branch follows when the folder answers")
-
         func emptyInbox() {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
                 try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
@@ -569,22 +543,15 @@ enum SelfTest {
             try "gitdir: \(worktree.path)\n".write(to: repository.appendingPathComponent(".worktrees/flow-all/.git"),
                                                   atomically: true, encoding: .utf8)
         } catch { check(false, "write the worktree fixture: \(error.localizedDescription)") }
-        // a sparse file, so it takes no disk
-        let bloated = output.appendingPathComponent("projects/Bloated", isDirectory: true)
-        do {
-            let git = bloated.appendingPathComponent(".git", isDirectory: true)
-            try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
-            try Data("ref: refs/heads/main".utf8).write(to: git.appendingPathComponent("HEAD"))
-            let head = try FileHandle(forWritingTo: git.appendingPathComponent("HEAD"))
-            try head.truncate(atOffset: 50_000_000)
-            try head.close()
-        } catch { check(false, "write the bloated repository: \(error.localizedDescription)") }
-        let place = AgentInbox.place(of: bloated.path)
-        check(place?.project == "Bloated" && (place?.branch?.utf8.count ?? 0) <= 4096, "only the start of a huge HEAD is read")
         let deep = "Flotion/.worktrees/flow-all/Packages/FlotionKit"
+        // macOS would ask the user before Notched itself may read a project in Documents
         record("terminal", .working, project: deep, detail: "swift test")
+        check(await waitFor { visible("terminal")?.project == "FlotionKit" && visible("terminal")?.branch == nil },
+              "the app reads nothing from a project's folder itself")
+        let folder = output.appendingPathComponent("projects/\(deep)").path
+        _ = hook(#"{"session_id":"terminal","cwd":"\#(folder)","hook_event_name":"UserPromptSubmit"}"#)
         check(await waitFor { visible("terminal")?.project == "Flotion" && visible("terminal")?.branch == "feat/flow-all" },
-              "a session deep in a worktree is named by its repository and branch")
+              "the helper names a session deep in a worktree by its repository and branch")
         emptyInbox()
         check(await waitFor { state.agents.visible.isEmpty }, "the terminal session leaves")
 
