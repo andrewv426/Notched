@@ -63,9 +63,9 @@ public struct HookSetup: Equatable, Sendable {
     public var offer: String {
         let codex = agents.contains(.codex)
         guard agents.count > 1 else {
-            return codex ? "Adds a hook to Codex and approves it there." : "Adds a hook to \(agents.first?.name ?? "it")."
+            return codex ? "Adds a hook to Codex and approves it there" : "Adds a hook to \(agents.first?.name ?? "it")"
         }
-        return "Adds a hook to each" + (codex ? " and approves it in Codex." : ".")
+        return "Adds a hook to each" + (codex ? " and approves it in Codex" : "")
     }
 
     /// Whether the hooks still wait for the user in Codex, after a run that added them.

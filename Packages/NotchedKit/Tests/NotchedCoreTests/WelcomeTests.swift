@@ -126,10 +126,10 @@ private func touring(_ setup: HookSetup, staysHere: Bool = true, pressing presse
 
 @Suite struct WelcomeWording {
     @Test func theOfferNamesCodexsApprovalOnlyWithCodex() {
-        #expect(found(.claude, .codex).offer == "Adds a hook to each and approves it in Codex.")
-        #expect(found(.claude, .cursor).offer == "Adds a hook to each.")
-        #expect(found(.codex).offer == "Adds a hook to Codex and approves it there.")
-        #expect(found(.cursor).offer == "Adds a hook to Cursor.")
+        #expect(found(.claude, .codex).offer == "Adds a hook to each and approves it in Codex")
+        #expect(found(.claude, .cursor).offer == "Adds a hook to each")
+        #expect(found(.codex).offer == "Adds a hook to Codex and approves it there")
+        #expect(found(.cursor).offer == "Adds a hook to Cursor")
     }
 
     @Test func theFilesIncludeWhereCodexKeepsItsTrust() {

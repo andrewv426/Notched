@@ -81,15 +81,15 @@ struct WelcomePanel: View {
 
     private var caption: String {
         switch welcome.step {
-        case .move: "Drag it out of the disk image, then open it from there."
+        case .move: "Drag it out of the disk image, then open it from there"
         case .hello: ""
-        case .focus: "Drag to set the minutes."
-        case .music: "Control what’s playing, right from the notch."
+        case .focus: "Drag to set the minutes"
+        case .music: "Control what’s playing, right from the notch"
         case .agents, .connecting: welcome.setup.offer
         case .connected(let run):
-            welcome.setup.needsReviewInCodex(after: run) ? "In Codex, type /hooks and trust the Notched entries."
-                : "Restart any agent that’s already open."
-        case .ready: "Click the notch to open it. Move away to close."
+            welcome.setup.needsReviewInCodex(after: run) ? "In Codex, type /hooks and trust the Notched entries"
+                : "Restart any agent that’s already open"
+        case .ready: "Click the notch to open it. Move away to close"
         }
     }
 
@@ -490,7 +490,7 @@ private struct FileList: View {
                         Text(path).truncationMode(.middle).help(path).frame(height: WelcomeMetrics.fileRow)
                     }
                 }
-                Text("Each is backed up first. Short prompt excerpts stay on this Mac.").frame(height: WelcomeMetrics.fileRow)
+                Text("Each is backed up first. Short prompt excerpts stay on this Mac").frame(height: WelcomeMetrics.fileRow)
             }
         }
         .scrollBounceBehavior(.basedOnSize)
