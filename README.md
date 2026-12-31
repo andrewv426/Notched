@@ -46,7 +46,7 @@ Scripts/agent-hooks.sh uninstall   # remove exactly those hooks, and the helper
 
 Name agents to limit it, as in `Scripts/agent-hooks.sh install codex cursor`. With none named, it covers every agent whose folder exists (`~/.claude`, `~/.codex`, `~/.cursor`, `~/.gemini`).
 
-Codex runs a new hook only after you have reviewed it. After installing, start `codex`, type `/hooks`, and trust the Notched entries. The ChatGPT app and T3 Code then run them too.
+Codex runs a new hook only once it is trusted. Installing has Codex trust Notched's hooks, and no others, through its own app server, which records that in `~/.codex/config.toml`. If a Codex on this Mac cannot do that, the script says so: start `codex`, type `/hooks`, and trust the Notched entries.
 
 What each agent can show:
 
@@ -61,7 +61,7 @@ Subagents are listed under the session that started them, from what each agent's
 - Cursor: working, done, failed, named by its task. This follows Cursor's hook schema and has not been run against a signed-in Cursor.
 - T3 Code: every agent a chat started, by its title, as T3 Code's Lineage panel lists them, finished ones included. Notched reads this from T3 Code's own database (`~/.t3/userdata/statev2.sqlite`), read-only, and only while T3 Code runs. Subagents that Antigravity starts itself are left to its hooks. If a T3 Code update changes the database, agents are listed from their hooks alone.
 
-A subagent stopped with Esc may send no stop event, and then reads as working until its session ends. If you installed the hooks before subagents were listed, run `Scripts/agent-hooks.sh install` again with the new app, and trust the two new Codex hooks in `/hooks`. Until then subagents show as before.
+A subagent stopped with Esc may send no stop event, and then reads as working until its session ends. If you installed the hooks before subagents were listed, run `Scripts/agent-hooks.sh install` again with the new app. Until then subagents show as before.
 
 `install` saves a backup of each file before changing it, and running it twice changes nothing. `Scripts/agent-hooks-live.sh` runs one short real turn in each installed agent with temporary hooks and checks what each one reported. Each hook runs `notched-agent`, which writes one local file per session and per subagent to `~/Library/Application Support/Notched/agents`. The file includes the latest status and short excerpts of prompt or tool text when supplied by the hook.
 

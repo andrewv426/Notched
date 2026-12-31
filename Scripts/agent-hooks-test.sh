@@ -14,9 +14,24 @@ export NOTCHED_ANTIGRAVITY_HOOKS="$T/gemini/config/hooks.json"
 export NOTCHED_T3_ANTIGRAVITY_DIR="$T/t3-antigravity"
 export NOTCHED_SUPPORT_DIR="$T/support"
 export NOTCHED_APP="$T/Notched.app"
+export NOTCHED_CODEX=""
 unset CODEX_HOME
 mkdir -p "$HOME" "$NOTCHED_APP/Contents/Helpers"
-printf '#!/bin/sh\necho "$@" >> "%s/helper-calls"\n' "$T" >"$NOTCHED_APP/Contents/Helpers/notched-agent"
+# Stands in for the helper, and for what Codex does when the helper asks it: one line for the trust.
+cat >"$NOTCHED_APP/Contents/Helpers/notched-agent" <<SH
+#!/bin/sh
+if [ "\$1" != codex ]; then echo "\$@" >> "$T/helper-calls"; exit 0; fi
+printf '%s\n' "\$2" "\$3" "\$4" > "$T/codex-asked"
+[ "\$3" = "$T/codex-program" ] || exit 1
+touch "\$CODEX_HOME/config.toml"
+if [ "\$2" = approve ]; then
+  grep -q trusted "\$CODEX_HOME/config.toml" || echo '# trusted' >> "\$CODEX_HOME/config.toml"
+  echo approved
+else
+  sed -i '' '/trusted/d' "\$CODEX_HOME/config.toml"
+  echo forgot
+fi
+SH
 chmod 755 "$NOTCHED_APP/Contents/Helpers/notched-agent"
 
 HOOKS=Scripts/agent-hooks.sh
@@ -113,12 +128,37 @@ out=$($HOOKS install codex)
   || fail "the Codex events are the snippet's, got $(events "$X")"
 [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$X") == "notify-send done" ]] || fail "the user's Codex hook stays first"
 [[ $(jq '.hooks.SessionEnd[0].hooks[0].timeout' "$X") == 3 ]] || fail "SessionEnd stays within Codex's 3 s cap"
-[[ $out == *"/hooks"* ]] || fail "install tells the user to trust the hooks in Codex"
-ok "install merges the Codex hooks and says how to trust them"
+[[ $out == *"/hooks"* && $out != *approved* ]] || fail "without Codex's program, install tells the user to trust the hooks"
+[[ ! -e $T/codex/config.toml ]] || fail "and makes no config.toml"
+ok "install merges the Codex hooks, and says how to trust them when it cannot ask Codex"
 [[ $($HOOKS install codex) == *"unchanged"* ]] || fail "a second Codex install changes nothing"
 $HOOKS uninstall codex >/dev/null
 [[ $(jq . "$X") == "$original" ]] || fail "uninstall restores the Codex file exactly"
 ok "Codex install is idempotent and uninstall restores the file"
+
+# Codex's trust, which the helper asks Codex itself for. The program that does not answer comes first.
+G="$T/codex/config.toml"
+printf 'model = "x"\n' >"$G"
+export NOTCHED_CODEX="$T/codex-broken"$'\n'"$T/codex-program"
+out=$($HOOKS install codex)
+[[ $out == *"approved the hooks in Codex"* && $out != *"/hooks,"* ]] || fail "install has Codex trust the hooks, got: $out"
+[[ $(cat "$T/codex-asked") == "approve"$'\n'"$T/codex-program"$'\n'"$(print codex | jq -r '.hooks.Stop[0].hooks[0].command')" ]] \
+  || fail "it names exactly the command it installed, got: $(cat "$T/codex-asked")"
+[[ $out == *"updated $G"* && $(cat "$G".notched-backup-*) == 'model = "x"' ]] || fail "config.toml is backed up and reported, got: $out"
+ok "install has Codex trust the hooks, with a backup of its settings"
+[[ $($HOOKS install codex) != *"updated"* && $(backups "$G") == 1 ]] || fail "a second install changes nothing and leaves no backup"
+ok "trusting them again changes nothing"
+rm -f "$T/codex-asked"
+$HOOKS install cursor >/dev/null; $HOOKS uninstall cursor >/dev/null
+[[ ! -e $T/codex-asked ]] || fail "Codex is only asked about its own hooks"
+$HOOKS uninstall codex >/dev/null
+[[ $(cat "$G") == 'model = "x"' && $(jq . "$X") == "$original" ]] || fail "uninstall takes the trust back, got: $(cat "$G")"
+rm -f "$T/codex-asked"
+$HOOKS uninstall codex >/dev/null
+[[ ! -e $T/codex-asked ]] || fail "with no hooks there is nothing to take back"
+ok "uninstall has Codex forget the hooks"
+export NOTCHED_CODEX=""
+rm -f "$G"*
 
 # Cursor: commands listed directly under each event, with a version.
 U=$NOTCHED_CURSOR_HOOKS

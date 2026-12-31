@@ -66,7 +66,11 @@ if command -v codex >/dev/null && [[ -f ${CODEX_HOME:-$HOME/.codex}/auth.json ]]
   mkdir -p "$T/codex/home"
   ln -s "${CODEX_HOME:-$HOME/.codex}/auth.json" "$T/codex/home/auth.json"
   hooks_for codex "$T/codex/inbox" >"$T/codex/home/hooks.json"
-  (cd "$p" && CODEX_HOME="$T/codex/home" timeout 180 codex exec --dangerously-bypass-hook-trust --skip-git-repo-check \
+  # trusted as the installer does it, in place of --dangerously-bypass-hook-trust
+  command=$(jq -r '.hooks.Stop[0].hooks[0].command' "$T/codex/home/hooks.json")
+  [[ $(CODEX_HOME="$T/codex/home" "$HELPER" codex approve "$(command -v codex)" "$command" 2>&1) == approved ]] \
+    && ok "Codex: it trusts the hooks when the helper asks" || bad "Codex: the helper could not have the hooks trusted"
+  (cd "$p" && CODEX_HOME="$T/codex/home" timeout 180 codex exec --skip-git-repo-check \
      -s read-only "$PROMPT" </dev/null >"$T/codex/out" 2>&1) || bad "codex exited non-zero: $(tail -c 300 "$T/codex/out")"
   check codex "$p" "Codex"
   grep -q "hook: Stop Completed" "$T/codex/out" && ok "Codex: the Stop hook completed (the {} reply was accepted)" \

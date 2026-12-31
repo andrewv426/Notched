@@ -10,10 +10,11 @@
 #   list        prints one line per hooks file: the agent, "on" or "off", and the file, with tabs
 #               between them; changes nothing. The app reads it.
 #   print       prints each agent's hooks; changes nothing
-#   install     copies the notched-agent helper to a stable path, then merges the hooks into each
-#               agent's file. Running it again changes nothing.
+#   install     copies the notched-agent helper to a stable path, merges the hooks into each agent's
+#               file, and has Codex trust them. Running it again changes nothing.
 #   uninstall   removes exactly the entries that run Notched/bin/notched-agent. Once no agent's file
-#               uses the helper, it goes too, with the session records it wrote.
+#               uses the helper, it goes too, with the session records it wrote. Codex forgets that
+#               it trusted them.
 #
 # Before changing a file it saves a copy beside it (<file>.notched-backup-<time>). Every other key
 # and every other hook is kept. jq rewrites the file with two-space indentation. If one of the files
@@ -26,6 +27,7 @@
 #   NOTCHED_ANTIGRAVITY_HOOKS   (default ~/.gemini/config/hooks.json)
 #   NOTCHED_T3_ANTIGRAVITY_DIR  (default ~/.t3/userdata/providers/antigravity)
 #   NOTCHED_SUPPORT_DIR         helper's home (default ~/Library/Application Support/Notched)
+#   NOTCHED_CODEX               the codex program to ask, or empty for none
 #   NOTCHED_APP                 the app to copy the helper from (default /Applications/Notched.app)
 set -euo pipefail
 
@@ -162,21 +164,27 @@ current() {
             else error("not one JSON object") end' "$1"
 }
 
+# Copies the file beside itself and prints the copy's name.
+back_up() {
+  local stamp backup n=1
+  stamp="$1.notched-backup-$(date +%Y%m%d-%H%M%S)"
+  backup=$stamp
+  # a second change within the second must not replace the first one's backup
+  while [[ -e $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
+  cp -p "$1" "$backup"
+  echo "$backup"
+}
+
 # Replaces the file with $2 when they differ, saving a backup first.
 write_file() {
-  local file=$1 next=$2 target=$1 mode=600 stamp backup n=1
+  local file=$1 next=$2 target=$1 mode=600
   if cmp -s <(current "$file") "$next"; then echo "unchanged: $file"; return; fi
   mkdir -p "$(dirname "$file")"
   if [[ -f $file ]]; then
     # a link into a dotfiles folder stays a link
     target=$(readlink -f "$file")
     mode=$(/usr/bin/stat -f %Lp "$target")
-    stamp="$file.notched-backup-$(date +%Y%m%d-%H%M%S)"
-    backup=$stamp
-    # a second change within the second must not replace the first one's backup
-    while [[ -e $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
-    cp -p "$file" "$backup"
-    echo "saved $backup"
+    echo "saved $(back_up "$file")"
   fi
   chmod "$mode" "$next"
   mv "$next" "$target"
@@ -209,6 +217,40 @@ plan() { # the jq filter
 write_plan() {
   local i
   for ((i = 0; i < ${#files[@]}; i++)); do write_file "${files[i]}" "$work/$i"; done
+}
+
+# Codex's own program, wherever it may be: an app is not told the PATH that a terminal has.
+codex_programs() {
+  local program
+  if [[ -n ${NOTCHED_CODEX+set} ]]; then echo "$NOTCHED_CODEX"; return; fi
+  command -v codex || true
+  for program in /opt/homebrew/bin/codex /usr/local/bin/codex "$HOME"/{.local,.bun,.volta,.npm-global}/bin/codex \
+    "$HOME"/.nvm/versions/node/*/bin/codex /Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex; do
+    if [[ -x $program ]]; then echo "$program"; fi
+  done
+}
+
+# Codex skips a hook until the user has trusted it. With `approve`, the helper has Codex trust the
+# hooks that run our exact command and no others; with `forget` it takes that back. Codex writes its
+# config.toml itself. Fails if no Codex on this Mac could do it.
+codex_trust() { # approve|forget helper
+  local config program answer backup="" done=1
+  config="$(dirname "$(files_for codex)")/config.toml"
+  if [[ -n ${NOTCHED_CODEX_HOOKS:-} ]]; then export CODEX_HOME; CODEX_HOME=$(dirname "$NOTCHED_CODEX_HOOKS"); fi
+  if [[ -f $config ]]; then backup=$(back_up "$config"); fi
+  while IFS= read -r program; do
+    if [[ -z $program ]]; then continue; fi
+    # the npm package is a script for the node beside it
+    answer=$(PATH="$(dirname "$program"):$PATH" "$2" codex "$1" "$program" "$(command_for codex)" 2>/dev/null </dev/null) || continue
+    if [[ $answer == approved || $answer == forgot ]]; then done=0; break; fi
+  done < <(codex_programs)
+  if [[ -n $backup ]] && cmp -s "$config" "$backup"; then
+    rm -f "$backup"
+  elif [[ -f $config ]]; then
+    if [[ -n $backup ]]; then echo "saved $backup"; fi
+    echo "updated $config"
+  fi
+  return $done
 }
 
 # Deletes the files the helper wrote, `<agent>-<session>.json` and any it had not finished, and
@@ -265,11 +307,19 @@ case $action in
     echo "installed $SUPPORT/bin/notched-agent"
     write_plan
     if [[ " ${chosen[*]} " == *" codex "* ]]; then
-      echo "Codex runs a new hook only after you trust it: start codex, type /hooks, and trust the Notched entries."
+      if codex_trust approve "$helper"; then
+        echo "approved the hooks in Codex"
+      else
+        echo "Codex runs a new hook only after you trust it: start codex, type /hooks, and trust the Notched entries."
+      fi
     fi
     ;;
   uninstall)
     plan "$STRIP"
+    # while Codex still lists the hooks. What it keeps otherwise trusts only that same command
+    if [[ " ${chosen[*]-} " == *" codex "* && -x $SUPPORT/bin/notched-agent ]] && has_ours "$(files_for codex)"; then
+      codex_trust forget "$SUPPORT/bin/notched-agent" || true
+    fi
     write_plan
     still_used=0
     for agent in "${AGENTS[@]}"; do

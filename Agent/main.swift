@@ -10,6 +10,15 @@ import NotchedCore
 // an agent down or change a turn.
 
 let arguments = CommandLine.arguments
+if arguments.count == 5, arguments[1] == "codex" {
+    do {
+        try changeCodexTrust(arguments[2], program: arguments[3], command: arguments[4])
+        exit(0)
+    } catch {
+        FileHandle.standardError.write(Data("\(error)\n".utf8))
+        exit(1)
+    }
+}
 guard (3...4).contains(arguments.count), arguments[1] == "hook", let tool = AgentTool(rawValue: arguments[2]) else { exit(0) }
 if let reply = tool.hookReply { FileHandle.standardOutput.write(Data(reply.utf8)) }
 

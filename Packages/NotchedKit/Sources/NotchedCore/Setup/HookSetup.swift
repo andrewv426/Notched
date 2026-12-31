@@ -49,6 +49,11 @@ public struct HookSetup: Equatable, Sendable {
         files.reduce(into: []) { if !$0.contains($1.agent) { $0.append($1.agent) } }
     }
 
+    /// Where Codex keeps which hooks it trusts, beside its hooks.
+    private var codexSettings: String? {
+        files.first { $0.agent == .codex }.map { ($0.path as NSString).deletingLastPathComponent + "/config.toml" }
+    }
+
     /// The first dialog. It has Add and Remove only when there is a file to change.
     public var question: SetupDialog {
         if let error {
@@ -65,6 +70,9 @@ public struct HookSetup: Equatable, Sendable {
         return SetupDialog("Set Up Coding Agents", [
             "Notched can show what your coding agents are doing. Each agent reports to it through hooks, which are entries in the agent’s own settings file.",
             "Found on this Mac, with the files that will change:\n" + list.joined(separator: "\n"),
+            codexSettings.map {
+                "Codex runs a new hook only once it is trusted. Add Hooks has it trust Notched’s, and no others, in \(short($0))."
+            },
             "A backup of each file is saved beside it before it changes. Your own settings and hooks are kept.",
             "Notched keeps short excerpts of your prompts and of what the agents run, on this Mac only. Remove Hooks deletes them.",
         ], buttons: [.addHooks, .removeHooks, .cancel])
@@ -94,7 +102,7 @@ public struct HookSetup: Equatable, Sendable {
         case .install:
             return SetupDialog(changed == nil ? "Hooks Already Added" : "Hooks Added", [
                 changed ?? "Every file already had the hooks, so nothing was changed.",
-                agents.contains(.codex)
+                agents.contains(.codex) && !run.output.contains("approved the hooks in Codex")
                     ? "Codex runs new hooks only after you trust them. Start codex in a terminal, type /hooks, and trust the Notched entries." : nil,
                 "If an agent that is already open does not show up in the notch, restart it.",
             ])
