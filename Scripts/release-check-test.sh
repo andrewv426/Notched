@@ -12,6 +12,10 @@ T=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$T"' EXIT
 APP="$T/Notched.app"
 HELPER="$APP/Contents/Helpers/notched-agent"
+# as Scripts/package.sh stages it: the built app can carry a sync app's notes
+ditto "$GOOD" "$T/clean/Notched.app"
+GOOD="$T/clean/Notched.app"
+xattr -cr "$GOOD"
 RESOURCES="$APP/Contents/Resources"
 
 seal() { codesign --force --sign - --options runtime "$@" 2>/dev/null; }
@@ -106,7 +110,7 @@ refuses "self-test code" "notched-agent contains self-test code" plant NOTCHED_S
 image() {
   local folder="$T/$1"; shift
   mkdir "$folder"
-  ditto --noextattr --norsrc "$GOOD" "$folder/Notched.app"
+  ditto "$GOOD" "$folder/Notched.app"
   ln -s /Applications "$folder/Applications"
   (cd "$folder" && "$@")
   hdiutil create -quiet -volname Notched -srcfolder "$folder" -fs HFS+ -format UDRO "$folder.dmg"

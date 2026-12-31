@@ -40,8 +40,10 @@ DMG=".build/Notched-$VERSION.dmg"
 step "Disk image"
 rm -rf "$STAGE" "$DMG" "$DMG.sha256"
 mkdir -p "$STAGE"
-# Without extended attributes: Finder, browsers and sync apps leave notes about this Mac in them.
-ditto --noextattr --norsrc "$APP" "$STAGE/Notched.app"
+ditto "$APP" "$STAGE/Notched.app"
+# Finder, browsers and sync apps leave notes about this Mac in extended attributes. ditto's own
+# --noextattr copies them all the same.
+xattr -cr "$STAGE/Notched.app"
 ln -s /Applications "$STAGE/Applications"
 quiet hdiutil create -volname "Notched $VERSION" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
 rm -rf "$STAGE"
