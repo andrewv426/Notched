@@ -6,9 +6,9 @@ private extension StatusMetric {
         switch self {
         case .cpu: "CPU"
         case .memory: "Memory"
-        case .power: "Power"
-        case .storage: "Storage"
+        case .disk: "Disk"
         case .network: "Network"
+        case .power: "Power"
         }
     }
 }
@@ -27,9 +27,9 @@ private extension SystemStatus {
         switch metric {
         case .cpu: cpu.map { quantity($0, for: metric) }
         case .memory: (memory?.usedShare).map { quantity($0, for: metric) }
-        case .power: (powerUsesWatts ? watts : battery?.charge).map { quantity($0, for: metric) }
-        case .storage: (details.disk?.usedShare).map { quantity($0, for: metric) }
+        case .disk: diskThroughput.map { quantity($0, for: metric) }
         case .network: traffic.map { quantity($0, for: metric) }
+        case .power: (powerUsesWatts ? watts : battery?.charge).map { quantity($0, for: metric) }
         }
     }
 
@@ -39,6 +39,9 @@ private extension SystemStatus {
         case .cpu: "All cores"
         case .memory:
             memory.map { "\(Quantity.memory($0.used).text) of \(Quantity.memory($0.total).text)" } ?? ""
+        case .disk:
+            details.disk.map { "\(Quantity.storage($0.used).text) of \(Quantity.storage($0.total).text)" } ?? "Startup disk"
+        case .network: "Wi-Fi and Ethernet"
         case .power:
             switch (battery, battery?.minutesLeft.map(Quantity.duration)) {
             case (nil, _): "From the wall"
@@ -47,8 +50,6 @@ private extension SystemStatus {
             case (let battery?, let time?) where battery.source == .battery: "On battery, \(time) left"
             case (let battery?, _): battery.source == .battery ? "On battery" : "Plugged in"
             }
-        case .storage: "Startup disk"
-        case .network: "Wi-Fi and Ethernet"
         }
     }
 
@@ -65,6 +66,17 @@ private extension SystemStatus {
                     Fact(name: "Wired", value: Quantity.memory(memory.wired).text),
                     Fact(name: "Compressed", value: Quantity.memory(memory.compressed).text),
                     Fact(name: "Swap", value: Quantity.memory(memory.swap).text)]
+        case .disk:
+            var facts = [Fact(name: "Read", value: diskRead.map { Quantity.rate($0).text } ?? "–"),
+                         Fact(name: "Write", value: diskWrite.map { Quantity.rate($0).text } ?? "–")]
+            if let disk = details.disk {
+                facts += [Fact(name: "Used", value: Quantity.storage(disk.used).text),
+                          Fact(name: "Available", value: Quantity.storage(disk.available).text, isWarning: warns)]
+            }
+            return facts
+        case .network:
+            guard let download, let upload else { return [] }
+            return [Fact(name: "Down", value: Quantity.rate(download).text), Fact(name: "Up", value: Quantity.rate(upload).text)]
         case .power:
             guard let battery else { return [] }
             var facts = [Fact(name: "Battery", value: Quantity.percent(battery.charge).text, isWarning: warns)]
@@ -72,14 +84,6 @@ private extension SystemStatus {
             if let health = battery.health { facts.append(Fact(name: "Health", value: Quantity.percent(health).text)) }
             if let cycles = battery.cycles { facts.append(Fact(name: "Cycles", value: "\(cycles)")) }
             return facts
-        case .storage:
-            guard let disk = details.disk else { return [] }
-            return [Fact(name: "Used", value: Quantity.storage(disk.used).text),
-                    Fact(name: "Available", value: Quantity.storage(disk.available).text, isWarning: warns),
-                    Fact(name: "Total", value: Quantity.storage(disk.total).text)]
-        case .network:
-            guard let download, let upload else { return [] }
-            return [Fact(name: "Down", value: Quantity.rate(download).text), Fact(name: "Up", value: Quantity.rate(upload).text)]
         }
     }
 }
@@ -106,7 +110,7 @@ struct StatusPage: View {
     var body: some View {
         ZStack {
             if let board = system.usage {
-                AppUsageView(board: board, disk: system.details.disk, send: send).transition(.blurReplace)
+                AppUsageView(board: board, send: send).transition(.blurReplace)
             } else {
                 overview.transition(.blurReplace)
             }
@@ -131,7 +135,7 @@ struct StatusPage: View {
                 HStack {
                     Text(system.summary).foregroundStyle(Palette.secondary)
                     Spacer()
-                    if system.metric != .storage { Text(caption).foregroundStyle(Palette.tertiary) }
+                    Text(caption).foregroundStyle(Palette.tertiary)
                     Button { send(.showUsage(true)) } label: {
                         HStack(spacing: 3) {
                             Text("By app")
@@ -209,17 +213,9 @@ struct StatusPage: View {
         .accessibilityElement(children: .combine)
     }
 
-    @ViewBuilder
     private var chart: some View {
-        if system.metric == .storage {
-            // a mark at each end, so 0 and 100% both have one
-            let reached = (system.details.disk?.usedShare).map { Int(($0 * 60).rounded()) }
-            Notches(count: 61, lit: reached ?? 0, head: reached, majorEvery: 6, height: 34)
-                .transition(.opacity)
-        } else {
-            HistoryBars(history: system.history(of: system.metric), top: system.chartTop(of: system.metric), pointed: $pointed)
-                .transition(.opacity)
-        }
+        HistoryBars(history: system.history(of: system.metric), top: system.chartTop(of: system.metric), pointed: $pointed)
+            .transition(.opacity)
     }
 
     /// The highest of the five minutes, or the bar under the pointer.

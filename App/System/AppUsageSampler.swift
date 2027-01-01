@@ -26,8 +26,6 @@ final class AppUsageSampler {
                 let now = await reader.read(metric)
                 guard !Task.isCancelled else { return }
                 deliver(now)
-                // app sizes do not move while anyone looks
-                if metric == .storage { return }
                 try? await Task.sleep(for: wait, tolerance: wait / 5)
                 wait = .seconds(5)
             }

@@ -20,46 +20,36 @@ public struct ProcessUsage: Equatable, Sendable {
     public var memory: Double?
     /// Joules of processor energy since it started.
     public var energy: Double?
+    /// Bytes read from and written to disk since it started.
+    public var diskRead: Double?
+    public var diskWritten: Double?
     /// Its open connections, by their two ends. Kept apart because a process's total falls when one closes.
     public var connections: [String: Carried]?
 
     public init(pid: Int32, app: String, cpu: Double? = nil, memory: Double? = nil,
-                energy: Double? = nil, connections: [String: Carried]? = nil) {
+                energy: Double? = nil, diskRead: Double? = nil, diskWritten: Double? = nil,
+                connections: [String: Carried]? = nil) {
         self.pid = pid
         self.app = app
         self.cpu = cpu
         self.memory = memory
         self.energy = energy
+        self.diskRead = diskRead
+        self.diskWritten = diskWritten
         self.connections = connections
-    }
-}
-
-/// An app on disk. `bytes` is nil when Spotlight has not sized it.
-public struct InstalledApp: Equatable, Sendable {
-    public let name: String
-    public let bytes: Double?
-
-    public init(name: String, bytes: Double?) {
-        self.name = name
-        self.bytes = bytes
     }
 }
 
 /// One look at who uses a metric.
 public struct UsageReading: Equatable, Sendable {
-    public enum Content: Equatable, Sendable {
-        case processes([ProcessUsage])
-        case apps([InstalledApp])
-    }
-
     public let metric: StatusMetric
-    public let content: Content
+    public let processes: [ProcessUsage]
     /// Logical cores, to state processor time as a share of the whole Mac.
     public let cores: Int
 
-    public init(metric: StatusMetric, content: Content, cores: Int = 1) {
+    public init(metric: StatusMetric, processes: [ProcessUsage], cores: Int = 1) {
         self.metric = metric
-        self.content = content
+        self.processes = processes
         self.cores = cores
     }
 }
@@ -70,6 +60,8 @@ public struct AppUsage: Equatable, Identifiable, Sendable {
     public internal(set) var value: Double
     /// Network only: `value` is down and up together, this is the up part.
     public internal(set) var upload: Double = 0
+    /// Disk only: `value` is read and write together, this is the write part.
+    public internal(set) var write: Double = 0
     public internal(set) var processes = 1
 
     public var id: String { name }
@@ -81,57 +73,48 @@ public struct AppUsageBoard: Equatable, Sendable {
     public let metric: StatusMetric
     /// Largest first. Nil until there is something to say: rates need two readings.
     public private(set) var rows: [AppUsage]?
-    /// Apps on disk whose size is unknown, and so are not listed.
-    public private(set) var unsized = 0
 
     private var last: (processes: [Int32: ProcessUsage], at: Instant)?
 
     public static func == (a: AppUsageBoard, b: AppUsageBoard) -> Bool {
-        a.metric == b.metric && a.rows == b.rows && a.unsized == b.unsized && a.last?.at == b.last?.at
+        a.metric == b.metric && a.rows == b.rows && a.last?.at == b.last?.at
     }
 
     init(metric: StatusMetric) { self.metric = metric }
 
     mutating func report(_ reading: UsageReading, at now: Instant) {
-        switch reading.content {
-        case .apps(let apps):
-            unsized = apps.count { $0.bytes == nil }
-            // the same app may sit in both Applications folders
-            let sizes = Dictionary(apps.compactMap { app in app.bytes.map { (app.name, $0) } }, uniquingKeysWith: +)
-            rows = Self.ranked(sizes.map { AppUsage(name: $0.key, value: $0.value) })
-        case .processes(let processes):
-            var seconds: Double?
-            if let last {
-                let gap = last.at.duration(to: now)
-                // too close for a rate: keep the older reading and wait for the next
-                if metric != .memory, gap < SystemStatus.measurable.lowerBound { return }
-                if SystemStatus.measurable.contains(gap) { seconds = gap.seconds }
-            }
-            let before = last?.processes ?? [:]
-            last = (Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { _, new in new }), now)
-            if metric != .memory {
-                // the first look, or the first in a while: the rows wait for the next one
-                guard seconds != nil else { return }
-                // with nothing to compare against, every process would look new
-                guard !before.isEmpty else {
-                    rows = nil
-                    return
-                }
-            }
-            var apps: [String: AppUsage] = [:]
-            for process in processes {
-                guard let use = use(of: process, after: before[process.pid], over: seconds ?? 1, cores: reading.cores) else { continue }
-                if var app = apps[process.app] {
-                    app.value += use.value
-                    app.upload += use.upload
-                    app.processes += 1
-                    apps[process.app] = app
-                } else {
-                    apps[process.app] = use
-                }
-            }
-            rows = Self.ranked(Array(apps.values))
+        var seconds: Double?
+        if let last {
+            let gap = last.at.duration(to: now)
+            // too close for a rate: keep the older reading and wait for the next
+            if metric != .memory, gap < SystemStatus.measurable.lowerBound { return }
+            if SystemStatus.measurable.contains(gap) { seconds = gap.seconds }
         }
+        let before = last?.processes ?? [:]
+        last = (Dictionary(reading.processes.map { ($0.pid, $0) }, uniquingKeysWith: { _, new in new }), now)
+        if metric != .memory {
+            // the first look, or the first in a while: the rows wait for the next one
+            guard seconds != nil else { return }
+            // with nothing to compare against, every process would look new
+            guard !before.isEmpty else {
+                rows = nil
+                return
+            }
+        }
+        var apps: [String: AppUsage] = [:]
+        for process in reading.processes {
+            guard let use = use(of: process, after: before[process.pid], over: seconds ?? 1, cores: reading.cores) else { continue }
+            if var app = apps[process.app] {
+                app.value += use.value
+                app.upload += use.upload
+                app.write += use.write
+                app.processes += 1
+                apps[process.app] = app
+            } else {
+                apps[process.app] = use
+            }
+        }
+        rows = Self.ranked(Array(apps.values))
     }
 
     /// Nil when this process has nothing to add.
@@ -148,8 +131,9 @@ public struct AppUsageBoard: Equatable, Sendable {
             return grown(\.cpu).map { AppUsage(name: process.app, value: $0 / seconds / Double(max(cores, 1))) }
         case .memory:
             return process.memory.map { AppUsage(name: process.app, value: $0) }
-        case .power:
-            return grown(\.energy).map { AppUsage(name: process.app, value: $0 / seconds) }
+        case .disk:
+            guard let read = grown(\.diskRead), let written = grown(\.diskWritten) else { return nil }
+            return AppUsage(name: process.app, value: (read + written) / seconds, write: written / seconds)
         case .network:
             // a connection that was not there last time opened since. one that went back is another
             // with the same ends
@@ -160,8 +144,8 @@ public struct AppUsageBoard: Equatable, Sendable {
                 up += max(now.sent - was.sent, 0)
             }
             return AppUsage(name: process.app, value: (down + up) / seconds, upload: up / seconds)
-        case .storage:
-            return nil
+        case .power:
+            return grown(\.energy).map { AppUsage(name: process.app, value: $0 / seconds) }
         }
     }
 

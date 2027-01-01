@@ -1,6 +1,6 @@
 /// What the Status page can show, in display order.
 public enum StatusMetric: CaseIterable, Hashable, Sendable {
-    case cpu, memory, power, storage, network
+    case cpu, memory, disk, network, power
 }
 
 /// How often the shell reads the Mac.
@@ -63,6 +63,9 @@ public struct SystemStatus: Equatable, Sendable {
     public private(set) var memory: MemoryUse?
     public private(set) var watts: Double?
     /// Bytes per second.
+    public private(set) var diskRead: Double?
+    public private(set) var diskWrite: Double?
+    /// Bytes per second.
     public private(set) var download: Double?
     public private(set) var upload: Double?
     public private(set) var battery: Battery?
@@ -115,7 +118,7 @@ public struct SystemStatus: Equatable, Sendable {
                 self.last = Sample(reading: reading, at: now)
             }
         } else {
-            (cpu, coreKinds, download, upload) = (nil, [], nil, nil)
+            (cpu, coreKinds, diskRead, diskWrite, download, upload) = (nil, [], nil, nil, nil, nil)
             last = Sample(reading: reading, at: now)
         }
         memory = reading.memory
@@ -131,7 +134,7 @@ public struct SystemStatus: Equatable, Sendable {
             showsUsage = false
         }
         let slot = Int(started.duration(to: now).seconds / SystemHistory.slot.seconds)
-        let values: [StatusMetric: Double?] = [.cpu: cpu, .memory: memory?.usedShare, .power: watts, .network: traffic]
+        let values: [StatusMetric: Double?] = [.cpu: cpu, .memory: memory?.usedShare, .disk: diskThroughput, .network: traffic, .power: watts]
         for (metric, value) in values {
             histories[metric, default: SystemHistory()].record(value, in: slot, bridging: follows)
         }
@@ -152,6 +155,13 @@ public struct SystemStatus: Equatable, Sendable {
         let total = kinds.reduce(0) { $0 + $1.total }
         cpu = total > 0 ? kinds.reduce(0) { $0 + $1.busy } / total : nil
         coreKinds = kinds.count < 2 ? [] : kinds.map { CoreLoad(kind: $0.kind, load: $0.total > 0 ? $0.busy / $0.total : 0) }
+
+        if let a = old.diskIO, let b = new.diskIO, b.read >= a.read, b.written >= a.written {
+            diskRead = Double(b.read - a.read) / seconds
+            diskWrite = Double(b.written - a.written) / seconds
+        } else {
+            (diskRead, diskWrite) = (nil, nil)
+        }
 
         var received = 0.0, sent = 0.0
         for (name, b) in new.traffic {
@@ -178,6 +188,11 @@ public struct SystemStatus: Equatable, Sendable {
         showsUsage ? boards[metric] ?? AppUsageBoard(metric: metric) : nil
     }
 
+    /// Read and write together, in bytes per second.
+    public var diskThroughput: Double? {
+        if let diskRead, let diskWrite { diskRead + diskWrite } else { nil }
+    }
+
     /// Down and up together, in bytes per second.
     public var traffic: Double? {
         if let download, let upload { download + upload } else { nil }
@@ -190,19 +205,20 @@ public struct SystemStatus: Equatable, Sendable {
     /// A value from the metric's history, with the unit the figure uses.
     public func quantity(_ value: Double, for metric: StatusMetric) -> Quantity {
         switch metric {
-        case .cpu, .memory, .storage: .percent(value)
+        case .cpu, .memory: .percent(value)
+        case .disk, .network: .rate(value)
         case .power: powerUsesWatts ? .watts(value) : .percent(value)
-        case .network: .rate(value)
         }
     }
 
-    /// What a full bar stands for. Shares fill it at 100%. Watts and traffic have no natural top, so
-    /// theirs is the highest bar, with a floor that keeps an idle Mac from looking busy.
+    /// What a full bar stands for. Shares fill it at 100%. Watts, disk and traffic have no natural top,
+    /// so theirs is the highest bar, with a floor that keeps an idle Mac from looking busy.
     public func chartTop(of metric: StatusMetric) -> Double {
         switch metric {
-        case .cpu, .memory, .storage: 1
-        case .power: powerUsesWatts ? max(history(of: .power).peak ?? 0, 10) : 1
+        case .cpu, .memory: 1
+        case .disk: max(history(of: .disk).peak ?? 0, 1_000_000)
         case .network: max(history(of: .network).peak ?? 0, 100_000)
+        case .power: powerUsesWatts ? max(history(of: .power).peak ?? 0, 10) : 1
         }
     }
 
@@ -211,9 +227,9 @@ public struct SystemStatus: Equatable, Sendable {
         switch metric {
         case .cpu: details.heat >= .hot
         case .memory: memory?.pressure == .critical
-        case .power: battery.map { $0.source == .battery && $0.charge <= 0.1 } ?? false
-        case .storage: details.disk.map { $0.available < $0.total * 0.05 } ?? false
+        case .disk: details.disk.map { $0.available < $0.total * 0.05 } ?? false
         case .network: false
+        case .power: battery.map { $0.source == .battery && $0.charge <= 0.1 } ?? false
         }
     }
 }
