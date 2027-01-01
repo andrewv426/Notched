@@ -65,6 +65,7 @@ A release is a disk image on GitHub Releases: Apple silicon only, ad-hoc signed 
 | Reading the kernel, IOKit and the disk | `App/System/` | `App/Debug/SelfTest.swift` |
 | The vendored adapter | `Vendor/MediaRemoteAdapter/`, only through `Scripts/vendor-mediaremote-adapter.sh` | `Scripts/vm-selftest.sh` |
 | Each agent's hook payload and events | `Packages/NotchedKit/Sources/NotchedCore/Agents/HookMapping.swift` | `NotchedCoreTests` |
+| The setup items of the right-click menu and what their dialogs say | `App/Setup/`, `Packages/NotchedKit/Sources/NotchedCore/Setup/` | `NotchedCoreTests`, `App/Debug/SelfTest.swift` |
 | The hook helper and the hooks installer | `Agent/main.swift`, `Scripts/agent-hooks.sh` | `App/Debug/SelfTest.swift`, `Scripts/agent-hooks-test.sh` |
 | The panel, mouse monitors, screen and wake observers | `App/Notch/NotchController.swift`, `NotchPanel.swift` | `App/Debug/SelfTest.swift` |
 | A colour, an animation, an icon, the notch meter | `App/Notch/Style.swift`, `Glyph.swift`, `Notches.swift` | `App/Debug/SelfTest.swift` snapshots |
