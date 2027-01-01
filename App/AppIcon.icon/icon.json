@@ -3,8 +3,8 @@
     {
       "value": {
         "linear-gradient": [
-          "extended-gray:0.11000,1.00000",
-          "extended-gray:0.02000,1.00000"
+          "srgb:0.93333,0.94510,0.96078,1.00000",
+          "srgb:0.78824,0.81569,0.86275,1.00000"
         ]
       }
     },
@@ -12,8 +12,8 @@
       "appearance": "dark",
       "value": {
         "linear-gradient": [
-          "extended-gray:0.06000,1.00000",
-          "extended-gray:0.00000,1.00000"
+          "srgb:0.21961,0.23137,0.26667,1.00000",
+          "srgb:0.11373,0.12157,0.14510,1.00000"
         ]
       }
     },
@@ -21,38 +21,50 @@
       "appearance": "tinted",
       "value": {
         "linear-gradient": [
-          "extended-gray:0.13000,1.00000",
-          "extended-gray:0.05000,1.00000"
+          "extended-gray:0.22000,1.00000",
+          "extended-gray:0.09000,1.00000"
         ]
       }
     }
   ],
   "groups": [
     {
+      "name": "NotchCanopy",
       "layers": [
         {
+          "name": "canopy",
+          "image-name": "canopy.svg",
+          "glass": true,
           "fill-specializations": [
             {
               "value": {
-                "solid": "srgb:0.03137,0.03137,0.03922,1.00000"
+                "linear-gradient": [
+                  "srgb:0.12157,0.12941,0.15294,1.00000",
+                  "srgb:0.03529,0.03922,0.05098,1.00000"
+                ]
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.07059,0.07451,0.09020,1.00000",
+                  "srgb:0.01569,0.01569,0.02353,1.00000"
+                ]
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:0.02000,1.00000"
+                "solid": "extended-gray:0.94000,1.00000"
               }
             }
-          ],
-          "glass": true,
-          "image-name": "notch.svg",
-          "name": "notch"
+          ]
         }
       ],
-      "name": "Notch",
       "shadow": {
-        "kind": "none",
-        "opacity": 0.5
+        "kind": "neutral",
+        "opacity": 0.56
       },
       "specular": true,
       "translucency": {
@@ -61,77 +73,38 @@
       }
     },
     {
+      "name": "AlertWing",
       "layers": [
         {
+          "name": "wing",
+          "image-name": "wing.svg",
+          "glass": true,
           "fill-specializations": [
             {
               "value": {
                 "linear-gradient": [
-                  "srgb:1.00000,1.00000,1.00000,1.00000",
-                  "srgb:0.94510,0.94510,0.95294,1.00000"
+                  "srgb:1.00000,0.42745,0.23529,1.00000",
+                  "srgb:0.90980,0.24314,0.09412,1.00000"
                 ]
               }
             },
             {
               "appearance": "tinted",
               "value": {
-                "solid": "extended-gray:1.00000,1.00000"
+                "solid": "extended-gray:0.62000,1.00000"
               }
             }
-          ],
-          "glass": true,
-          "image-name": "spark.svg",
-          "name": "spark"
-        },
-        {
-          "fill-specializations": [
-            {
-              "value": {
-                "linear-gradient": [
-                  "srgb:1.00000,0.41569,0.24706,1.00000",
-                  "srgb:1.00000,0.32941,0.15294,1.00000"
-                ]
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.58000,1.00000"
-              }
-            }
-          ],
-          "glass": true,
-          "image-name": "light.svg",
-          "name": "light"
-        },
-        {
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:0.61961,0.18431,0.06275,1.00000"
-              }
-            },
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "extended-gray:0.25000,1.00000"
-              }
-            }
-          ],
-          "glass": true,
-          "image-name": "ember.svg",
-          "name": "ember"
+          ]
         }
       ],
-      "name": "Light",
       "shadow": {
-        "kind": "none",
-        "opacity": 0.5
+        "kind": "layer-color",
+        "opacity": 0.52
       },
       "specular": true,
       "translucency": {
-        "enabled": false,
-        "value": 0.5
+        "enabled": true,
+        "value": 0.12
       }
     }
   ],
