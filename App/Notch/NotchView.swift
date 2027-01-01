@@ -15,6 +15,7 @@ struct NotchView: View {
         let rect = state.activeRect
         let isOpen = state.layout == .expanded
         let login = controller.setup.login
+        let showThreads = controller.showsT3Threads
         // closed, the shape swells a little under the pointer to say it can be clicked
         let swell: CGFloat = !isOpen && state.capturesPointer ? 3 : 0
         ZStack(alignment: .top) {
@@ -37,6 +38,9 @@ struct NotchView: View {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
             }
             Button("Set Up Coding Agents…") { controller.setup.setUpAgents() }
+            Toggle("Show T3 Code Threads", isOn: Binding(get: { showThreads }, set: { enabled in
+                Task { await controller.setT3Access(enabled) }
+            }))
             Toggle(isOn: Binding(get: { login == .on }, set: { _ in controller.setup.toggleOpenAtLogin() })) {
                 Text("Open at Login")
                 if login == .unavailable { Text("Move Notched to Applications first") }
