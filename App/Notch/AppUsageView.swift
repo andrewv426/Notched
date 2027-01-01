@@ -72,7 +72,11 @@ struct AppUsageView: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityLabel("\(board.metric.usageTitle), back to Status")
                 Spacer()
-                if board.unsized > 0 { Text("\(board.unsized) not sized").foregroundStyle(Palette.tertiary) }
+                if board.unsized > 0 {
+                    Text("\(board.unsized) not sized").foregroundStyle(Palette.tertiary)
+                } else if board.metric == .memory {
+                    Text("RAM + swap").foregroundStyle(Palette.tertiary)
+                }
             }
             .font(.label(11).monospacedDigit())
             .padding(.horizontal, 20)

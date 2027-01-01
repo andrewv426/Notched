@@ -38,7 +38,7 @@ private extension SystemStatus {
         switch metric {
         case .cpu: "All cores"
         case .memory:
-            memory.map { "\(Quantity.memory($0.used).text) of \(Quantity.memory($0.total).text)" } ?? ""
+            memory.map { "\(Quantity.memory($0.used).text) of \(Quantity.memory($0.total).text) · \($0.pressure.name)" } ?? ""
         case .power:
             switch (battery, battery?.minutesLeft.map(Quantity.duration)) {
             case (nil, _): "From the wall"
@@ -80,6 +80,16 @@ private extension SystemStatus {
         case .network:
             guard let download, let upload else { return [] }
             return [Fact(name: "Down", value: Quantity.rate(download).text), Fact(name: "Up", value: Quantity.rate(upload).text)]
+        }
+    }
+}
+
+private extension MemoryUse.Pressure {
+    var name: String {
+        switch self {
+        case .normal: "Normal"
+        case .high: "High pressure"
+        case .critical: "Critical pressure"
         }
     }
 }
