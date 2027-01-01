@@ -37,10 +37,9 @@ T3_ANTIGRAVITY=${NOTCHED_T3_ANTIGRAVITY_DIR:-$HOME/.t3/userdata/providers/antigr
 JQ=$(command -v jq || echo /usr/bin/jq)
 AGENTS=(claude codex cursor antigravity)
 
-# The command path is the marker: install and uninstall recognise our entries by it. The guard
+# Match the exact commands in the generated snippet, including the event for Antigravity. The guard
 # makes every hook a no-op once the helper is deleted, and `exit 0` means a hook never fails.
 # Codex and Antigravity read a hook's stdout as its answer, so without the helper they still get {}.
-MARKER='Notched/bin/notched-agent'
 command_for() { # agent [event]
   local h='h="$HOME/Library/Application Support/Notched/bin/notched-agent"' args="hook $1${2:+ $2}"
   case $1 in
@@ -140,18 +139,24 @@ snippet() {
 # in matcher groups, and Antigravity keeps ours in one named bundle. Only what this empties is
 # dropped, so a hook added by hand stays, even inside one of our groups.
 STRIP='
-  def ours: (.command? // "" | tostring) | contains($marker);
-  def clean: map(
-    if ours then empty
-    elif any(.hooks?[]?; ours) then .hooks |= map(select(ours | not)) | select(.hooks != [])
-    else . end);
   (if $agent == "antigravity" then "notched" else "hooks" end) as $key
-  | if any(.[$key]?[]?[]?; ours or any(.hooks?[]?; ours)) then
-      .[$key] |= with_entries(.value as $was | .value |= (if type == "array" then clean else . end)
-                              | select(.value != [] or $was == []))
-      | if .[$key] == {} then del(.[$key]) else . end
-      | if $agent == "cursor" and . == {version: 1} then {} else . end
-    else . end'
+  | def clean($event):
+      ($ours[$key][$event][0] | .command // .hooks[0].command) as $command
+      | def ours: $command != null and (.command? // null) == $command;
+        map(if ours then empty
+            elif (.hooks? // null | type) == "array" and any(.hooks[]; ours) then
+              .hooks |= map(select(ours | not)) | select(.hooks != [])
+            else . end);
+    .[$key] as $before
+    | if ($before | type) == "object" then
+        .[$key] |= with_entries(.key as $event | .value as $was
+          | if ($was | type) == "array" and $ours[$key][$event] != null then
+              .value |= clean($event) | select(.value != [] or $was == [])
+            else . end)
+        | if .[$key] == {} and $before != {} then
+            del(.[$key]) | if $agent == "cursor" and . == {version: 1} then {} else . end
+          else . end
+      else . end'
 ADD='
   (if $agent == "cursor" then {version: 1} + . else . end)
   | .[$key] = reduce ($ours[$key] | to_entries[]) as $e (.[$key] // {}; .[$e.key] = ((.[$e.key] // []) + $e.value))'
@@ -170,21 +175,23 @@ back_up() {
   stamp="$1.notched-backup-$(date +%Y%m%d-%H%M%S)"
   backup=$stamp
   # a second change within the second must not replace the first one's backup
-  while [[ -e $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
-  cp -p "$1" "$backup"
+  while [[ -e $backup || -L $backup ]]; do n=$((n + 1)); backup="$stamp-$n"; done
+  if ! cp -p "$1" "$backup"; then
+    echo "Could not back up $1. No settings were changed." >&2
+    return 1
+  fi
   echo "$backup"
 }
 
-# Replaces the file with $2 when they differ, saving a backup first.
+# Replaces the file with $2 when they differ, after all backups have succeeded.
 write_file() {
   local file=$1 next=$2 target=$1 mode=600
-  if cmp -s <(current "$file") "$next"; then echo "unchanged: $file"; return; fi
+  if [[ ! -f $next ]]; then echo "unchanged: $file"; return; fi
   mkdir -p "$(dirname "$file")"
   if [[ -f $file ]]; then
     # a link into a dotfiles folder stays a link
     target=$(readlink -f "$file")
     mode=$(/usr/bin/stat -f %Lp "$target")
-    echo "saved $(back_up "$file")"
   fi
   chmod "$mode" "$next"
   mv "$next" "$target"
@@ -204,14 +211,36 @@ plan() { # the jq filter
         echo "$file is a link to a file that does not exist" >&2
         exit 1
       fi
-      { current "$file" | "$JQ" --arg agent "$agent" --arg marker "$MARKER" --argjson ours "$(snippet "$agent")" "$1"; } \
+      { current "$file" | "$JQ" --arg agent "$agent" --argjson ours "$(snippet "$agent")" "$1"; } \
         >"$work/${#files[@]}" 2>"$work/error" || {
           echo "$file cannot be changed: $(tail -1 "$work/error")" >&2
           exit 1
         }
+      if cmp -s <(current "$file") "$work/${#files[@]}"; then rm "$work/${#files[@]}"; fi
       files+=("$file")
     done < <(files_for "$agent")
   done
+}
+
+# A later file (including Codex trust) can fail even if the first is writable.
+# Finish the copies before replacing the helper or changing any agent settings.
+prepare_backups() {
+  local i file backup
+  for ((i = 0; i < ${#files[@]}; i++)); do
+    file=${files[i]}
+    if [[ -f $work/$i && -f $file ]]; then
+      backup=$(back_up "$file") || return 1
+      echo "saved $backup"
+    fi
+  done
+  config_backup=""
+  change_trust=0
+  if [[ " ${chosen[*]-} " == *" codex "* ]] &&
+     { [[ $action == install ]] || { [[ -x $SUPPORT/bin/notched-agent ]] && has_ours codex "$(files_for codex)"; }; }; then
+    change_trust=1
+    config="$(dirname "$(files_for codex)")/config.toml"
+    if [[ -f $config ]]; then config_backup=$(back_up "$config") || return 1; fi
+  fi
 }
 
 write_plan() {
@@ -234,10 +263,8 @@ codex_programs() {
 # hooks that run our exact command and no others; with `forget` it takes that back. Codex writes its
 # config.toml itself. Fails if no Codex on this Mac could do it.
 codex_trust() { # approve|forget helper
-  local config program answer backup="" done=1
-  config="$(dirname "$(files_for codex)")/config.toml"
+  local program answer backup=$config_backup done=1
   if [[ -n ${NOTCHED_CODEX_HOOKS:-} ]]; then export CODEX_HOME; CODEX_HOME=$(dirname "$NOTCHED_CODEX_HOOKS"); fi
-  if [[ -f $config ]]; then backup=$(back_up "$config"); fi
   while IFS= read -r program; do
     if [[ -z $program ]]; then continue; fi
     # the npm package is a script for the node beside it
@@ -263,7 +290,11 @@ clear_records() {
   if [[ -n $found ]]; then echo "cleared the session records in $SUPPORT/agents"; fi
 }
 
-has_ours() { [[ -f $1 ]] && grep -q "$MARKER" "$1"; }
+# Listing and removal must agree, even for a command that only mentions the helper.
+has_ours() { # agent file
+  [[ -f $2 ]] && "$JQ" -e --arg agent "$1" --argjson ours "$(snippet "$1")" \
+    '. as $original | '"$STRIP"' | . != $original' "$2" >/dev/null 2>&1
+}
 
 action=${1:-}
 shift || true
@@ -283,7 +314,7 @@ case $action in
   list)
     for agent in ${chosen[@]+"${chosen[@]}"}; do
       while IFS= read -r file; do
-        if has_ours "$file"; then state=on; else state=off; fi
+        if has_ours "$agent" "$file"; then state=on; else state=off; fi
         printf '%s\t%s\t%s\n' "$agent" "$state" "$file"
       done < <(files_for "$agent")
     done
@@ -299,6 +330,7 @@ case $action in
     [[ -x $helper ]] || { echo "no helper at $helper; install Notched first (Scripts/verify.sh)" >&2; exit 1; }
     [[ ${#chosen[@]} -gt 0 ]] || { echo "no agent found: none of ~/.claude, ~/.codex, ~/.cursor, ~/.gemini exists" >&2; exit 1; }
     plan "$STRIP | $ADD"
+    prepare_backups
     mkdir -p "$SUPPORT/bin"
     # not cp: it copies a downloaded app's quarantine flag too, even with -X
     cat "$helper" >"$SUPPORT/bin/.notched-agent.new"
@@ -306,7 +338,7 @@ case $action in
     mv "$SUPPORT/bin/.notched-agent.new" "$SUPPORT/bin/notched-agent"
     echo "installed $SUPPORT/bin/notched-agent"
     write_plan
-    if [[ " ${chosen[*]} " == *" codex "* ]]; then
+    if [[ $change_trust -eq 1 ]]; then
       if codex_trust approve "$helper"; then
         echo "approved the hooks in Codex"
       else
@@ -316,15 +348,14 @@ case $action in
     ;;
   uninstall)
     plan "$STRIP"
+    prepare_backups
     # while Codex still lists the hooks. What it keeps otherwise trusts only that same command
-    if [[ " ${chosen[*]-} " == *" codex "* && -x $SUPPORT/bin/notched-agent ]] && has_ours "$(files_for codex)"; then
-      codex_trust forget "$SUPPORT/bin/notched-agent" || true
-    fi
+    if [[ $change_trust -eq 1 ]]; then codex_trust forget "$SUPPORT/bin/notched-agent" || true; fi
     write_plan
     still_used=0
     for agent in "${AGENTS[@]}"; do
       while IFS= read -r file; do
-        if has_ours "$file"; then still_used=1; fi
+        if has_ours "$agent" "$file"; then still_used=1; fi
       done < <(files_for "$agent")
     done
     if [[ $still_used -eq 0 ]]; then

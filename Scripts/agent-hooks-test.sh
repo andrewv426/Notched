@@ -343,6 +343,55 @@ if $HOOKS install claude >/dev/null 2>&1; then fail "a link to a missing file is
 rm -f "$C" "$X"
 ok "a linked file stays a link and keeps its mode"
 
+# A path in someone else's command is not proof that Notched installed it.
+mkdir -p "$T/cursor"
+custom='test -x "$HOME/Library/Application Support/Notched/bin/notched-agent" && echo installed'
+jq -n --arg c "$custom" '{hooks:{Stop:[{hooks:[{type:"command",command:$c}]}]}}' >"$C"
+jq -n --arg c "$custom" '{version:1,hooks:{stop:[{command:$c}]}}' >"$U"
+jq -n --arg c "$custom" '{notched:{Stop:[{type:"command",command:$c}]}}' >"$A"
+before=$(cat "$C" "$U" "$A")
+[[ $($HOOKS list claude cursor antigravity) != *$'\ton\t'* ]] || fail "list mistakes a custom command for our hook"
+$HOOKS install claude cursor antigravity >/dev/null
+[[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$C") == "$custom" ]] || fail "install dropped the custom hook"
+$HOOKS uninstall claude cursor antigravity >/dev/null
+[[ $(cat "$C" "$U" "$A") == "$before" && ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] \
+  || fail "custom commands survive and do not keep our helper installed"
+ok "a custom command can mention the helper without becoming ours"
+
+# Model a failed copy even when tests run as root. Earlier files must stay intact too.
+mkdir -p "$T/no-backup"
+cat >"$T/no-backup/cp" <<'SH'
+#!/bin/bash
+if [[ $2 == "$FAIL_COPY" ]]; then exit 1; fi
+exec /bin/cp "$@"
+SH
+chmod +x "$T/no-backup/cp"
+echo '{}' >"$X"
+echo 'model = "x"' >"$G"
+export NOTCHED_CODEX="$T/codex-program"
+refuse_without_backup() {
+  local action=$1 file=$2 before output
+  before=$(shasum "$C" "$X" "$G")
+  rm -f "$T/codex-asked"
+  if output=$(PATH="$T/no-backup:$PATH" FAIL_COPY="$file" $HOOKS "$action" claude codex 2>&1); then
+    fail "$action succeeded after a backup failed"
+  fi
+  [[ $output == *"Could not back up $file"* && $output != *"saved $file."* && $output != *"updated "* ]] \
+    || fail "$action misreported a failed backup: $output"
+  [[ ! -e $T/codex-asked && $(shasum "$C" "$X" "$G") == "$before" ]] || fail "$action changed a file without all backups"
+}
+refuse_without_backup install "$X"
+refuse_without_backup install "$G"
+[[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "failed backups must not install a helper"
+$HOOKS install claude codex >/dev/null
+refuse_without_backup uninstall "$X"
+refuse_without_backup uninstall "$G"
+[[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "failed backups must not remove the helper"
+$HOOKS uninstall claude codex >/dev/null
+export NOTCHED_CODEX=""
+rm -f "$X" "$G"
+ok "install and removal wait for every hook and Codex trust backup"
+
 # A downloaded app's files carry com.apple.quarantine, and macOS can block a quarantined helper that
 # an agent runs. The fake helper here is only copied while it has the flag, never run.
 mkdir -p "$T/claude"
