@@ -46,9 +46,11 @@ public struct Welcome: Equatable, Sendable {
 
     /// The panel's height below the notch, when it needs more than the usual one.
     var body: CGFloat {
-        guard step == .agents(showingFiles: true) else { return 0 }
+        guard case .agents(let showsFiles) = step else { return 0 }
+        let body = NotchGeometry.Metrics.panelBody + WelcomeMetrics.fileRow
+        guard showsFiles else { return body }
         let rows = CGFloat((setup.paths.count + 1) / 2 + 1)
-        return min(NotchGeometry.Metrics.panelBody + rows * WelcomeMetrics.fileRow + 4, AgentListMetrics.maxBody)
+        return min(body + rows * WelcomeMetrics.fileRow + 4, AgentListMetrics.maxBody)
     }
 }
 

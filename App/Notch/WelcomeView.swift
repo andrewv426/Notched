@@ -53,6 +53,13 @@ struct WelcomePanel: View {
             .padding(.top, 10)
             .modifier(Arrive(order: 2))
 
+            if case .agents = step {
+                Text("Saves short prompt and command excerpts on this Mac")
+                    .font(.label(12, .regular))
+                    .foregroundStyle(Palette.secondary)
+                    .frame(height: WelcomeMetrics.fileRow)
+            }
+
             if step == .agents(showingFiles: true) {
                 FileList(paths: welcome.setup.paths).padding(.top, 8).transition(.blurReplace)
             }
@@ -490,7 +497,7 @@ private struct FileList: View {
                         Text(path).truncationMode(.middle).help(path).frame(height: WelcomeMetrics.fileRow)
                     }
                 }
-                Text("Each is backed up first. Short prompt excerpts stay on this Mac").frame(height: WelcomeMetrics.fileRow)
+                Text("Each file is backed up before it changes").frame(height: WelcomeMetrics.fileRow)
             }
         }
         .scrollBounceBehavior(.basedOnSize)

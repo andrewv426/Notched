@@ -18,6 +18,8 @@ struct ShellOptions {
     var followsRealSystem = true
     /// Where T3 Code records its threads. A test run points it at its own database.
     var t3 = T3Store.standard(home: FileManager.default.homeDirectoryForCurrentUser)
+    var t3Enabled = UserDefaults.standard.bool(forKey: "showT3Threads")
+    var saveT3Access: @MainActor (Bool) -> Void = { UserDefaults.standard.set($0, forKey: "showT3Threads") }
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
@@ -67,6 +69,8 @@ final class NotchController {
     /// The only stored copy. Views read it; only `send` writes it.
     private(set) var state: NotchState
 
+    private(set) var showsT3Threads: Bool
+    @ObservationIgnored private var askingForT3Access = false
     @ObservationIgnored let options: ShellOptions
     @ObservationIgnored private(set) var panel: NotchPanel?
     @ObservationIgnored private let alarm = DeadlineAlarm()
@@ -85,6 +89,7 @@ final class NotchController {
     init(geometry: NotchGeometry, options: ShellOptions = ShellOptions()) {
         state = NotchState(geometry: geometry, now: .now)
         self.options = options
+        showsT3Threads = options.t3Enabled
         focuser = Focuser(mayActivate: options.mayActivateApps)
         setup = SetupMenu(options: options)
     }
@@ -116,12 +121,26 @@ final class NotchController {
             usageSampler = AppUsageSampler { [weak self] in self?.send(.usage($0)) }
         }
         reconcile(from: nil)
-        let inbox = AgentInbox(directory: options.agentInbox, t3: options.t3) { [weak self] in self?.send(.agents($0)) }
+        let inbox = AgentInbox(directory: options.agentInbox, t3: showsT3Threads ? options.t3 : nil) { [weak self] in self?.send(.agents($0)) }
         self.inbox = inbox
         inbox.start()
         source?.start()
         volume?.start()
         if options.isNew { showWelcome() }
+    }
+
+    /// Hook setup never grants access to another app's database.
+    func setT3Access(_ enabled: Bool) async {
+        guard showsT3Threads != enabled, !askingForT3Access else { return }
+        if enabled {
+            askingForT3Access = true
+            let answer = await options.ask(.t3Access)
+            askingForT3Access = false
+            guard answer == .allow else { return }
+        }
+        showsT3Threads = enabled
+        options.saveT3Access(enabled)
+        inbox?.setT3Store(enabled ? options.t3 : nil)
     }
 
     /// Opens the notch on the tour, once it is known which agents are here.
