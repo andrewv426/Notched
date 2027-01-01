@@ -589,6 +589,15 @@ enum SelfTest {
               "write the T3 Code fixture")
         record("t3-chat", .working, project: deep, host: T3Lineage.host, detail: "swift test --filter FlowTests")
         func chat() -> AgentEntry? { state.agents.groups.flatMap(\.entries).first { $0.id.session == "t3-chat" } }
+        check(await waitFor { chat()?.subagents.isEmpty == true } && !controller.showsT3Threads,
+              "a hook alone does not enable access to T3 Code threads")
+        TestHost.answer = .cancel
+        await controller.setT3Access(true)
+        check(TestHost.dialogs.last == .t3Access && TestHost.t3Choices.isEmpty && !controller.showsT3Threads,
+              "cancel leaves T3 Code access off")
+        TestHost.answer = .allow
+        await controller.setT3Access(true)
+        check(TestHost.t3Choices == [true], "only explicit approval enables T3 Code access")
         check(await waitFor { chat()?.subagents.count == titles.count }, "a T3 Code chat lists the agents it started, also once they are gone")
         check(chat()?.subagents.map(\.name) == titles && state.agents.visible.count == 1, "each by its title, latest first, in one row")
         check(chat()?.session.project == "Flotion", "the chat keeps its project's name wherever its shell is")
@@ -596,6 +605,12 @@ enum SelfTest {
         if let id = chat()?.id { controller.send(.agentSubagentsToggled(id)) }
         await pause(0.8)
         _ = snapshot("11b-t3-chat")
+        inbox.scan()
+        await controller.setT3Access(false)
+        check(chat()?.subagents.isEmpty == true && TestHost.t3Choices == [true, false],
+              "turning off access immediately removes thread details but keeps the hook row")
+        await pause(0.2)
+        check(chat()?.subagents.isEmpty == true, "an earlier read cannot restore titles after disabling access")
         controller.send(.pointerDown(farAway))
         controller.send(.pointerMoved(farAway, dragging: false))
         emptyInbox()
@@ -923,13 +938,20 @@ enum SelfTest {
         }
         controller.send(.nowPlaying(song("Menu Song")))
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Show T3 Code Threads", "Open at Login", "Show Welcome", "Quit Notched"],
               "the menu lists its items in order while something plays, got \(menu()?.items.map(\.title) ?? [])")
         controller.send(.nowPlaying(nil))
         _ = await waitFor { state.media.nowPlaying == nil }
         await pause(0.3)
-        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
+        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Show T3 Code Threads", "Open at Login", "Show Welcome", "Quit Notched"],
               "with nothing playing it has no Stop Playback, got \(menu()?.items.map(\.title) ?? [])")
+
+        TestHost.answer = .allow
+        choose("Show T3 Code Threads")
+        check(await waitFor { controller.showsT3Threads }, "the menu enables T3 threads with approval")
+        await pause(0.2)
+        choose("Show T3 Code Threads")
+        check(await waitFor { !controller.showsT3Threads }, "the menu turns T3 threads off without another prompt")
 
         // The real script from the app, against a home folder in the output directory.
         let home = TestHost.home, manager = FileManager.default
@@ -1090,6 +1112,7 @@ enum SelfTest {
         controller.send(.welcome(.next))
         await pause(1)
         _ = snapshot("20-tour-ready")
+        check(!controller.showsT3Threads, "Connect does not grant T3 Code access")
         check(login.status == .off, "Open at login is off until the user turns it on")
         controller.send(.welcome(.next))
         check(state.layout == .dormant && TestHost.toursFinished == 2, "and Done closes it again")

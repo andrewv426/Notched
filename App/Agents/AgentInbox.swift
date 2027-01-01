@@ -11,8 +11,8 @@ import os
 @MainActor
 final class AgentInbox {
     let directory: URL
-    /// Nil in a test run, which must not read the user's threads.
-    private let t3: T3Store?
+    /// Nil until the user explicitly allows the local T3 Code integration.
+    private var t3: T3Store?
     private let send: @MainActor ([AgentSession]) -> Void
     private var directoryWatch: DispatchSourceFileSystemObject?
     private var exitWatches: [Int32: DispatchSourceProcess] = [:]
@@ -20,7 +20,7 @@ final class AgentInbox {
     private var lineage = T3Lineage()
     /// The sessions `lineage` was read for.
     private var lineageSessions: Set<AgentSessionID> = []
-    private var isReadingLineage = false
+    private var lineageRead: Task<Void, Never>?
     private var needsLineageAgain = false
     private var recheck: Task<Void, Never>?
     private static let log = Logger(subsystem: "app.notched.Notched", category: "agents")
@@ -47,6 +47,19 @@ final class AgentInbox {
         } else {
             Self.log.error("cannot watch \(self.directory.path, privacy: .public)")
         }
+        scan()
+    }
+
+    /// Drop cached titles immediately. A read already in flight must not restore them.
+    func setT3Store(_ store: T3Store?) {
+        lineageRead?.cancel()
+        lineageRead = nil
+        recheck?.cancel()
+        recheck = nil
+        needsLineageAgain = false
+        lineage = T3Lineage()
+        lineageSessions = []
+        t3 = store
         scan()
     }
 
@@ -105,18 +118,19 @@ final class AgentInbox {
     /// time, and a scan during one asks for another. A failed read keeps the last answer.
     private func readLineage(of sessions: [AgentSession]) {
         guard let t3 else { return }
-        guard !isReadingLineage else { return needsLineageAgain = true }
-        isReadingLineage = true
+        guard lineageRead == nil else { return needsLineageAgain = true }
         needsLineageAgain = false
         let ids = sessions.map(\.id)
-        Task {
+        lineageRead = Task {
+            guard !Task.isCancelled else { return }
             let found = await withCheckedContinuation { found in
                 DispatchQueue.global(qos: .userInitiated).async {
                     // rows left "running" by a T3 Code that is gone say nothing
                     found.resume(returning: Self.isRunning(t3) ? t3.lineage(of: ids) : T3Lineage())
                 }
             }
-            isReadingLineage = false
+            guard !Task.isCancelled else { return }
+            lineageRead = nil
             let isNews = needsLineageAgain || lineageSessions != Set(ids) || found.map { $0 != lineage } == true
             lineage = found ?? lineage
             lineageSessions = Set(ids)

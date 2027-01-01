@@ -34,6 +34,7 @@ enum TestHost {
         ShellOptions(followsRealInput: false, mayActivateApps: false,
                      followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
+                     t3Enabled: false, saveT3Access: { t3Choices.append($0) },
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
                      ask: { dialogs.append($0); return answer },
                      hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems,
@@ -46,6 +47,7 @@ enum TestHost {
     static let codex = output.appendingPathComponent("codex")
     /// The dialogs a test run would have shown, and the button it presses in each.
     private(set) static var dialogs: [SetupDialog] = []
+    private(set) static var t3Choices: [Bool] = []
     static var answer = SetupDialog.Button.cancel
     static let loginItems = LoginItemsStandIn()
     private(set) static var toursFinished = 0
