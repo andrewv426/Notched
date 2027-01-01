@@ -1,15 +1,9 @@
-<p align="center">
-  <img src="docs/icon.png" width="128" alt="">
-</p>
-<h1 align="center">Notched</h1>
-<p align="center">
-  Your coding agent works. You do something else.<br>
-  The notch on your Mac shows when it finishes or needs you.
-</p>
-<p align="center">
-  <strong><a href="https://github.com/andrewv426/Notched/releases/latest">Download for macOS</a></strong><br>
-  <sub>Free and open source for Apple silicon Macs running macOS 26 or later</sub>
-</p>
+# <img src="docs/icon.png" width="40" align="top" alt=""> Notched
+
+Your Mac's notch shows when a coding agent finishes a task or needs your input.
+
+[Download for macOS](https://github.com/andrewv426/Notched/releases/latest)<br>
+Free and open source for Apple silicon Macs running macOS 26 or later.
 
 ## How it works
 
