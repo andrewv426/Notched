@@ -43,8 +43,7 @@ struct Notches: View {
     }
 }
 
-/// The app icon's dial, small: twelve notches filled clockwise, with the accent on the one a run has
-/// reached.
+/// The closed notch shows elapsed time clockwise. The accent marks the current tick.
 struct Dial: View {
     let fraction: Double
     var size: CGFloat = 15
