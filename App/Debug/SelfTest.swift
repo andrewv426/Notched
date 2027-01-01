@@ -311,12 +311,14 @@ enum SelfTest {
         check(state.agents.visible.isEmpty, "the test inbox starts empty")
         func record(_ session: String, _ status: AgentStatus, project: String, tool: String? = "Bash",
                     agent: AgentTool = .claude, host: String = "com.apple.Terminal", process: AgentProcess.Info? = me,
-                    promptPreview: String? = nil, detail: String? = nil, branch: String? = nil) {
+                    promptPreview: String? = nil, detail: String? = nil, branch: String? = nil,
+                    replyToken: String? = nil) {
             let now = Date().timeIntervalSince1970
             let cwd = output.appendingPathComponent("projects/\(project)", isDirectory: true)
             var r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
                                 toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
-                                pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail)
+                                pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail,
+                                replyToken: replyToken)
             r.branch = branch
             guard let name = AgentRecord.fileName(tool: agent, session: session),
                   let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
@@ -433,6 +435,31 @@ enum SelfTest {
         }
         check(await waitFor { parentEntry()?.subagents.isEmpty == true }, "subagents whose files are gone leave")
 
+        record("ask-perm", .permission, project: "Notched", tool: "Bash", detail: "git push --force-with-lease",
+               branch: "feat/auth", replyToken: "tok-perm")
+        record("ask-plan", .question, project: "Notched", tool: "ExitPlanMode", branch: "main", replyToken: "tok-plan")
+        check(await waitFor { visible("ask-perm")?.canReply == true && visible("ask-plan")?.canReply == true },
+              "replyable sessions carry their reply token")
+        controller.send(.pointerDown(onNotch))
+        await pause(0.8)
+        _ = snapshot("10e-agent-reply-actions")
+        let planID = AgentSessionID(tool: .claude, session: "ask-plan")
+        controller.send(.agentReplyBegin(planID))
+        controller.send(.agentReplyTextChanged("Keep the socket fail-open when Notched is closed"))
+        check(state.acceptsKeyInput && panel.allowsKeyInput, "composing a reply enables key input on the panel")
+        await pause(0.8)
+        _ = snapshot("10f-agent-reply-composer")
+        controller.send(.agentReplySend(planID, .answer("Keep the socket fail-open when Notched is closed")))
+        if let req = state.agents.replyRequest {
+            controller.send(.agentReplyResult(req.id, error: nil))
+        }
+        check(!state.acceptsKeyInput && !panel.allowsKeyInput, "sending a reply releases key input")
+        controller.send(.pointerDown(farAway))
+        for name in ["ask-perm", "ask-plan"] {
+            try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))
+        }
+        check(await waitFor { visible("ask-perm") == nil && visible("ask-plan") == nil }, "reply test sessions leave")
+
         record("busy-1", .done, project: "flotion", tool: nil)
         check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },
               "a finished turn takes the wings until it is cleared")
@@ -494,7 +521,10 @@ enum SelfTest {
             let p = Process()
             p.executableURL = helper
             p.arguments = ["hook", agent.rawValue] + (event.map { [$0] } ?? [])
-            p.environment = [AgentInboxPath.environmentKey: (folder ?? inbox.directory).path]
+            p.environment = [
+                AgentInboxPath.environmentKey: (folder ?? inbox.directory).path,
+                AgentReplySocket.environmentKey: output.appendingPathComponent("no-reply.sock").path,
+            ]
             let input = Pipe(), out = Pipe()
             p.standardInput = input
             p.standardOutput = out

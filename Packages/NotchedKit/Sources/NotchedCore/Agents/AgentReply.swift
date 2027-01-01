@@ -189,6 +189,11 @@ public enum AgentReplySocket {
         if let override = environment[environmentKey], !override.isEmpty {
             return override
         }
+        if let inbox = environment[AgentInboxPath.environmentKey], !inbox.isEmpty {
+            return URL(fileURLWithPath: inbox, isDirectory: true)
+                .deletingLastPathComponent()
+                .appendingPathComponent("agent-reply.sock").path
+        }
         return home.appendingPathComponent("Library/Application Support/Notched/agent-reply.sock").path
     }
 
