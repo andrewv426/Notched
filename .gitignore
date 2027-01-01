@@ -6,3 +6,6 @@ xcuserdata/
 *.xcuserstate
 .swiftpm/
 .worktrees/
+
+# Local soundtrack files stay out of the app and source archives.
+/Music/
