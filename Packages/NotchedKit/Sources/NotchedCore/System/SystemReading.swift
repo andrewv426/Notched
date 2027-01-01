@@ -6,6 +6,8 @@ public struct SystemReading: Equatable, Sendable {
     public var memory: MemoryUse?
     /// What the whole Mac draws right now.
     public var watts: Double?
+    /// Cumulative bytes read and written across block storage since boot.
+    public var diskIO: DiskIO?
     /// By interface, so one that comes or goes does not look like traffic.
     public var traffic: [String: Traffic]
     /// Read every time: it is cheap, and the Power figure falls back to it when the Mac has no watt sensor.
@@ -13,11 +15,12 @@ public struct SystemReading: Equatable, Sendable {
     /// Read only while the Status page shows, because parts of it are slow.
     public var details: SystemDetails?
 
-    public init(cores: [CoreTicks], memory: MemoryUse? = nil, watts: Double? = nil, traffic: [String: Traffic] = [:],
-                battery: Battery? = nil, details: SystemDetails? = nil) {
+    public init(cores: [CoreTicks], memory: MemoryUse? = nil, watts: Double? = nil, diskIO: DiskIO? = nil,
+                traffic: [String: Traffic] = [:], battery: Battery? = nil, details: SystemDetails? = nil) {
         self.cores = cores
         self.memory = memory
         self.watts = watts
+        self.diskIO = diskIO
         self.traffic = traffic
         self.details = details
         self.battery = battery
@@ -60,6 +63,17 @@ public struct MemoryUse: Equatable, Sendable {
 
     public var used: Double { app + wired + compressed }
     public var usedShare: Double { used / total }
+}
+
+/// Cumulative bytes read from and written to block storage since boot.
+public struct DiskIO: Equatable, Sendable {
+    public let read: UInt64
+    public let written: UInt64
+
+    public init(read: UInt64, written: UInt64) {
+        self.read = read
+        self.written = written
+    }
 }
 
 /// Bytes through one network interface since it came up. macOS gives apps only the low 32 bits, so

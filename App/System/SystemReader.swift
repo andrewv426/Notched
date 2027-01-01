@@ -20,8 +20,8 @@ actor SystemReader {
 
     func read(detailed: Bool) -> SystemReading {
         let battery = Self.battery()
-        return SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), traffic: Self.traffic(),
-                             battery: battery, details: detailed ? details() : nil)
+        return SystemReading(cores: cores(), memory: memory(), watts: sensor?.watts(), diskIO: diskIO(),
+                             traffic: Self.traffic(), battery: battery, details: detailed ? details() : nil)
     }
 
     // MARK: Processor
@@ -92,6 +92,26 @@ actor SystemReader {
     private static func sysctl<Value: BitwiseCopyable>(_ name: String, _ zero: Value) -> Value? {
         var value = zero, size = MemoryLayout<Value>.size
         return sysctlbyname(name, &value, &size, nil, 0) == 0 ? value : nil
+    }
+
+    // MARK: Disk
+
+    private func diskIO() -> DiskIO? {
+        var services: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOBlockStorageDriver"), &services) == KERN_SUCCESS else { return nil }
+        var totalRead: UInt64 = 0, totalWritten: UInt64 = 0, found = false
+        Self.forEach(in: services) { driver in
+            guard let statistics = Self.property("Statistics", of: driver) as? [String: Any] else { return }
+            if let read = (statistics["Bytes (Read)"] as? NSNumber)?.uint64Value {
+                totalRead &+= read
+                found = true
+            }
+            if let written = (statistics["Bytes (Write)"] as? NSNumber)?.uint64Value {
+                totalWritten &+= written
+                found = true
+            }
+        }
+        return found ? DiskIO(read: totalRead, written: totalWritten) : nil
     }
 
     // MARK: Network

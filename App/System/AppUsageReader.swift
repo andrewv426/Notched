@@ -1,10 +1,9 @@
-import CoreServices
 import Darwin
 import Foundation
 import NotchedCore
 
 /// Reads who is using one metric. No permission, helper or root: the kernel for this user's
-/// processes, `ps`, `top` and `nettop` for everyone's, and Spotlight for the size of apps.
+/// processes, `ps`, `top` and `nettop` for everyone's.
 actor AppUsageReader {
     private typealias Responsible = @convention(c) (pid_t) -> pid_t
 
@@ -21,14 +20,14 @@ actor AppUsageReader {
     private static let othersInterval: Duration = .seconds(60)
 
     func read(_ metric: StatusMetric) async -> UsageReading {
-        let content: UsageReading.Content = switch metric {
-        case .cpu: .processes(await processorTimes())
-        case .memory: .processes(await footprints())
-        case .power: .processes(Self.pids().compactMap(energy))
-        case .network: .processes(await traffic())
-        case .storage: .apps(Self.installed())
+        let processes: [ProcessUsage] = switch metric {
+        case .cpu: await processorTimes()
+        case .memory: await footprints()
+        case .disk: Self.pids().compactMap(disk)
+        case .network: await traffic()
+        case .power: Self.pids().compactMap(energy)
         }
-        return UsageReading(metric: metric, content: content, cores: ProcessInfo.processInfo.activeProcessorCount)
+        return UsageReading(metric: metric, processes: processes, cores: ProcessInfo.processInfo.activeProcessorCount)
     }
 
     private func processorTimes() async -> [ProcessUsage] {
@@ -58,6 +57,13 @@ actor AppUsageReader {
         return own + (others?.footprints ?? []).filter { !mine.contains($0.pid) && Self.app(of: $0.pid) == $0.app }
     }
 
+    /// Nil for another user's process.
+    private func disk(_ pid: Int32) -> ProcessUsage? {
+        guard let usage = Self.rusage(pid), let app = Self.app(of: pid) else { return nil }
+        return ProcessUsage(pid: pid, app: app, diskRead: Double(usage.ri_diskio_bytesread),
+                            diskWritten: Double(usage.ri_diskio_byteswritten))
+    }
+
     /// Nil for another user's process. A virtual machine counts no energy.
     private func energy(_ pid: Int32) -> ProcessUsage? {
         guard let usage = Self.rusage(pid), let app = Self.app(of: pid) else { return nil }
@@ -69,20 +75,6 @@ actor AppUsageReader {
     private func traffic() async -> [ProcessUsage] {
         ProcessText.nettop(await Self.output("/usr/bin/nettop", "-L", "1", "-x", "-n", "-t", "external", "-J", "bytes_in,bytes_out")).compactMap { row in
             Self.app(of: row.pid).map { ProcessUsage(pid: row.pid, app: $0, connections: row.connections) }
-        }
-    }
-
-    /// Apps in the Applications folders, one folder deep. Only the bundles: an app's data is behind
-    /// a permission this app does not ask for.
-    private static func installed() -> [InstalledApp] {
-        let files = FileManager.default
-        let folders = ["/Applications", "/Applications/Utilities", NSHomeDirectory() + "/Applications"]
-        return folders.flatMap { folder in
-            ((try? files.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".app") }.map { name in
-                let item = MDItemCreate(nil, "\(folder)/\(name)" as CFString)
-                let size = item.flatMap { MDItemCopyAttribute($0, "kMDItemPhysicalSize" as CFString) as? Double }
-                return InstalledApp(name: String(name.dropLast(4)), bytes: size)
-            }
         }
     }
 

@@ -6,9 +6,9 @@ private extension StatusMetric {
         switch self {
         case .cpu: "CPU by app"
         case .memory: "Memory by app"
-        case .power: "Processor power by app"
-        case .storage: "App sizes"
+        case .disk: "Disk by app"
         case .network: "Network by app"
+        case .power: "Processor power by app"
         }
     }
 
@@ -16,9 +16,8 @@ private extension StatusMetric {
         switch self {
         case .cpu: .share(value)
         case .memory: .memory(value)
+        case .disk, .network: .rate(value)
         case .power: .draw(value)
-        case .storage: .storage(value)
-        case .network: .rate(value)
         }
     }
 }
@@ -26,8 +25,6 @@ private extension StatusMetric {
 /// The apps using one metric, largest first, each with its helpers counted in.
 struct AppUsageView: View {
     let board: AppUsageBoard
-    /// For the storage list, what the apps are a part of.
-    let disk: DiskUse?
     let send: (NotchEvent) -> Void
 
     private struct Row: Identifiable {
@@ -44,17 +41,19 @@ struct AppUsageView: View {
             (app, board.metric.amount(app.value))
         }.filter { $0.1.value != "0" }
         let top = listed.first?.0.value ?? 1
-        var rows = listed.map { app, value in
-            let note = board.metric == .network && app.upload >= 1000 ? "↑ \(Quantity.rate(app.upload).text)"
-                : app.processes > 1 ? "\(app.processes) processes" : ""
+        return listed.map { app, value in
+            let note = if board.metric == .network, app.upload >= 1000 {
+                "↑ \(Quantity.rate(app.upload).text)"
+            } else if board.metric == .disk, app.write >= 1000 {
+                "↑ \(Quantity.rate(app.write).text)"
+            } else if app.processes > 1 {
+                "\(app.processes) processes"
+            } else {
+                ""
+            }
             return Row(id: app.id, name: app.name, note: note, value: value,
                        share: app.value / top)
         }
-        if board.metric == .storage, let disk, let apps = board.rows, !apps.isEmpty {
-            let rest = max(disk.used - apps.reduce(0) { $0 + $1.value }, 0)
-            rows.append(Row(id: "", name: "Everything else on the disk", note: "", value: .storage(rest), share: 0))
-        }
-        return rows
     }
 
     var body: some View {
@@ -72,7 +71,6 @@ struct AppUsageView: View {
                 .foregroundStyle(Palette.ink)
                 .accessibilityLabel("\(board.metric.usageTitle), back to Status")
                 Spacer()
-                if board.unsized > 0 { Text("\(board.unsized) not sized").foregroundStyle(Palette.tertiary) }
             }
             .font(.label(11).monospacedDigit())
             .padding(.horizontal, 20)
@@ -87,11 +85,7 @@ struct AppUsageView: View {
     private var list: some View {
         let rows = rows
         if rows.isEmpty {
-            let nothing = switch board.metric {
-            case .power: "No energy by app from this Mac"
-            case .storage: "Spotlight has no app sizes"
-            default: "Nothing right now"
-            }
+            let nothing = board.metric == .power ? "No energy by app from this Mac" : "Nothing right now"
             Text(board.rows == nil ? "Measuring…" : nothing)
                 .font(.label(12))
                 .foregroundStyle(Palette.tertiary)

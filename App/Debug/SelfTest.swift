@@ -806,7 +806,9 @@ enum SelfTest {
         /// A reading whose counters went on for `seconds` at this load and these rates since the last one.
         var ticks: [(busy: Double, idle: Double)] = Array(repeating: (0, 0), count: 12)
         var bytes = (received: 0.0, sent: 0.0)
-        func reading(after seconds: Double, load: Double, watts: Double?, down: Double, charge: Double = 0.64) -> SystemReading {
+        var diskBytes = (read: 0.0, written: 0.0)
+        func reading(after seconds: Double, load: Double, watts: Double?, down: Double, disk: Double = 4e6,
+                     charge: Double = 0.64) -> SystemReading {
             for core in ticks.indices {
                 let busy = min(core < 4 ? load * 1.6 : load * 0.7, 1) * seconds * 100
                 ticks[core].busy += busy
@@ -814,13 +816,16 @@ enum SelfTest {
             }
             bytes.received += down * seconds
             bytes.sent += down / 8 * seconds
+            diskBytes.read += disk * seconds
+            diskBytes.written += disk / 3 * seconds
             return SystemReading(
                 cores: ticks.enumerated().map {
                     CoreTicks(kind: $0 < 4 ? "Efficiency" : "Performance", busy: UInt32($1.busy), idle: UInt32($1.idle))
                 },
                 memory: MemoryUse(total: 24 * gigabyte, app: (9 + 4 * load) * gigabyte, wired: 3.1 * gigabyte,
                                   compressed: 2.4 * gigabyte, swap: 0.4 * gigabyte, pressure: .normal),
-                watts: watts, traffic: ["en0": Traffic(received: UInt32(bytes.received), sent: UInt32(bytes.sent))],
+                watts: watts, diskIO: DiskIO(read: UInt64(diskBytes.read), written: UInt64(diskBytes.written)),
+                traffic: ["en0": Traffic(received: UInt32(bytes.received), sent: UInt32(bytes.sent))],
                 battery: Battery(charge: charge, source: .battery, isCharging: false, minutesLeft: 139,
                                  cycles: 211, health: 0.93),
                 details: SystemDetails(gpu: load / 2, disk: DiskUse(total: 994.7e9, available: 512e9)))
@@ -834,7 +839,8 @@ enum SelfTest {
         for i in 0...60 {
             let wave = 0.5 + 0.5 * sin(Double(i) / 5), spike = i % 17 < 3 ? 0.35 : 0
             controller.send(.system(reading(after: 5, load: 0.12 + 0.3 * wave + spike, watts: 6 + 22 * wave * wave + 30 * spike,
-                                            down: 4e5 + 9e6 * spike * wave)), at: opened.advanced(by: .seconds(5 * i)))
+                                            down: 4e5 + 9e6 * spike * wave, disk: 2e6 + 6e7 * spike * wave)),
+                            at: opened.advanced(by: .seconds(5 * i)))
         }
         check(state.system.history(of: .cpu).slots.allSatisfy { $0 != nil }, "five minutes of readings fill the chart")
         var accentShare = 0.0
@@ -885,6 +891,7 @@ enum SelfTest {
         check(real.memory.map { (0.05...1).contains($0.usedShare) } == true, "and the memory in use, got \(String(describing: real.memory))")
         check(real.details?.disk.map { $0.available > 0 && $0.available < $0.total } == true,
               "and the disk, got \(String(describing: real.details?.disk))")
+        check(real.diskIO != nil, "and disk I/O counters, got \(String(describing: real.diskIO))")
         check(!real.traffic.isEmpty, "and a network interface")
         if let watts = real.watts {
             check((0.5...400).contains(watts), "and what the Mac draws, got \(watts) W")
@@ -897,22 +904,18 @@ enum SelfTest {
             let spent = cpuSeconds(), began = Instant.now
             var found = 0
             for _ in 0..<5 {
-                switch await reader.read(metric).content {
-                case .processes(let processes): found = processes.count
-                case .apps(let apps): found = apps.count
-                }
+                found = await reader.read(metric).processes.count
             }
             let wall = began.duration(to: .now) / 5, cpu = (cpuSeconds() - spent) / 5
             log.append("PERF by-app \(metric): \(found) entries, \(Int(wall / .milliseconds(1))) ms a read, \(Int(cpu * 1000)) ms CPU with its tools")
-            // a VM may have no traffic, apps or energy counters
-            check(found > 0 || metric == .network || metric == .storage, "the reader lists the \(metric) users")
+            // a VM may have no traffic or energy counters
+            check(found > 0 || metric == .network, "the reader lists the \(metric) users")
         }
-        if case .processes(let own) = await reader.read(.memory).content {
-            check(own.contains { $0.pid == ProcessInfo.processInfo.processIdentifier && $0.app == "Notched" && ($0.memory ?? 0) > 1e6 },
-                  "and files this app under its own name, with its footprint")
-            check(own.contains { $0.pid == 1 && $0.app == "macOS" && ($0.memory ?? 0) > 0 }, "and root's launchd under macOS")
-            check(Set(own.map(\.pid)).count == own.count, "and each process once")
-        }
+        let own = await reader.read(.memory).processes
+        check(own.contains { $0.pid == ProcessInfo.processInfo.processIdentifier && $0.app == "Notched" && ($0.memory ?? 0) > 1e6 },
+              "and files this app under its own name, with its footprint")
+        check(own.contains { $0.pid == 1 && $0.app == "macOS" && ($0.memory ?? 0) > 0 }, "and root's launchd under macOS")
+        check(Set(own.map(\.pid)).count == own.count, "and each process once")
 
         // MARK: Screens
 
@@ -1131,18 +1134,14 @@ enum SelfTest {
     /// Made-up figures, so the pictures hold nothing from this Mac and the ranking is known.
     private static func made(_ metric: StatusMetric, step: Double) -> UsageReading {
         let apps = ["Dia", "T3 Code", "macOS", "Spotify", "yt-rust", "Discord", "Notes", "Finder"]
-        if metric == .storage {
-            return UsageReading(metric: metric, content: .apps(apps.filter { $0 != "macOS" }.enumerated().map {
-                InstalledApp(name: $1, bytes: 9e9 / Double($0 + 1))
-            } + [InstalledApp(name: "New", bytes: nil)]))
-        }
-        return UsageReading(metric: metric, content: .processes(apps.enumerated().flatMap { place, app in
+        return UsageReading(metric: metric, processes: apps.enumerated().flatMap { place, app in
             (0..<(place < 3 ? 5 - place : 1)).map { helper in
                 let size = 1 / Double((place + 1) * (place + 1))
                 return ProcessUsage(pid: Int32(place * 10 + helper), app: app, cpu: step * size, memory: size * 7e8,
-                                    energy: step * size * 2, connections: ["a": Carried(received: step * size * 9e5, sent: step * size * 9e4)])
+                                    energy: step * size * 2, diskRead: step * size * 8e6, diskWritten: step * size * 2e6,
+                                    connections: ["a": Carried(received: step * size * 9e5, sent: step * size * 9e4)])
             }
-        }), cores: 12)
+        }, cores: 12)
     }
 
     /// Processor time this app and the tools it has run have used.

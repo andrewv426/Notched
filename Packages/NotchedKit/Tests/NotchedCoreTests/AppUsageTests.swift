@@ -22,7 +22,7 @@ private func browsing(_ metric: StatusMetric) -> NotchState {
 }
 
 private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: Int = 1) -> NotchEvent {
-    .usage(UsageReading(metric: metric, content: .processes(list), cores: cores))
+    .usage(UsageReading(metric: metric, processes: list, cores: cores))
 }
 
 @Suite struct AppUsageRanking {
@@ -67,16 +67,25 @@ private func processes(_ metric: StatusMetric, _ list: [ProcessUsage], cores: In
         #expect(s.system.usage?.rows?.map(\.value) == [120, 100])
     }
 
-    @Test func storageListsSizedAppsAndCountsTheRest() {
-        var s = browsing(.storage)
-        s.reduce(.usage(UsageReading(metric: .storage, content: .apps([
-            InstalledApp(name: "Small", bytes: 1), InstalledApp(name: "Unknown", bytes: nil), InstalledApp(name: "Big", bytes: 9),
-            // the same app in both Applications folders
-            InstalledApp(name: "Small", bytes: 2),
-        ]))), at: secs(1))
-        #expect(s.system.usage?.rows?.map(\.name) == ["Big", "Small"])
-        #expect(s.system.usage?.rows?.last?.value == 3)
-        #expect(s.system.usage?.unsized == 1)
+    @Test func diskSumsReadAndWriteAndTracksWriteRate() {
+        var s = browsing(.disk)
+        s.reduce(processes(.disk, [
+            ProcessUsage(pid: 1, app: "Xcode", diskRead: 1_000, diskWritten: 500),
+            ProcessUsage(pid: 2, app: "Xcode", diskRead: 2_000, diskWritten: 1_000),
+            ProcessUsage(pid: 3, app: "Reused", diskRead: 9_000, diskWritten: 9_000),
+        ]), at: secs(1))
+        #expect(s.system.usage?.rows == nil)
+        s.reduce(processes(.disk, [
+            ProcessUsage(pid: 1, app: "Xcode", diskRead: 5_000, diskWritten: 2_500),
+            ProcessUsage(pid: 2, app: "Xcode", diskRead: 4_000, diskWritten: 3_000),
+            ProcessUsage(pid: 3, app: "Reused", diskRead: 100, diskWritten: 100),
+            ProcessUsage(pid: 4, app: "Indexer", diskRead: 1_000, diskWritten: 1_000),
+        ]), at: secs(3))
+        #expect(s.system.usage?.rows?.map(\.name) == ["Xcode", "Indexer"])
+        #expect(s.system.usage?.rows?.first?.value == 5_000)
+        #expect(s.system.usage?.rows?.first?.write == 2_000)
+        #expect(s.system.usage?.rows?.first?.processes == 2)
+        #expect(s.system.usage?.rows?.last?.value == 1_000 && s.system.usage?.rows?.last?.write == 500)
     }
 
     @Test func aLongGapKeepsTheRowsUntilThereIsANewRate() {
