@@ -54,9 +54,16 @@ struct MusicPage: View {
                 Text(nowPlaying.track.title)
                     .font(.label(14, .semibold))
                     .foregroundStyle(Palette.ink)
-                Text([nowPlaying.track.artist, nowPlaying.track.album].compactMap { $0 }.joined(separator: " · "))
-                    .font(.label(12))
-                    .foregroundStyle(Palette.secondary)
+                HStack(spacing: 10) {
+                    if let artist = nowPlaying.track.artist {
+                        Text(artist).layoutPriority(1)
+                    }
+                    if let album = nowPlaying.track.album {
+                        Text(album).foregroundStyle(Palette.tertiary)
+                    }
+                }
+                .font(.label(12))
+                .foregroundStyle(Palette.secondary)
             }
             .lineLimit(1)
         }
