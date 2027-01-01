@@ -25,8 +25,10 @@ final class NotchPanel: NSPanel {
         contentView = host
     }
 
-    /// Never key, so hovering and clicking never take keystrokes from the app in front.
-    override var canBecomeKey: Bool { false }
+    var allowsKeyInput = false
+
+    /// Key only while composing an inline agent reply, so hovering and clicking never steal focus.
+    override var canBecomeKey: Bool { allowsKeyInput }
     override var canBecomeMain: Bool { false }
 }
 

@@ -36,6 +36,7 @@ enum TestHost {
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
                      t3Enabled: false, saveT3Access: { t3Choices.append($0) },
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
+                     agentReplySocket: nil,
                      ask: { dialogs.append($0); return answer },
                      hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems,
                      isNew: !isLiveMedia, welcomed: { toursFinished += 1 })

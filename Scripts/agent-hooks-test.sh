@@ -58,6 +58,9 @@ $HOOKS install claude >/dev/null
 [[ $(ours "$C") == 11 ]] || fail "install into a missing settings file adds 11 hook entries, got $(ours "$C")"
 [[ $(events "$C") == "UserPromptSubmit,PreToolUse,PermissionRequest,PostToolUse,PostToolUseFailure,Notification,SubagentStart,SubagentStop,Stop,StopFailure,SessionEnd" ]] \
   || fail "the events are the snippet's, got $(events "$C")"
+[[ $(jq '.hooks.PermissionRequest[0].hooks[0].timeout' "$C") == 120 \
+   && $(jq '.hooks.PreToolUse[0].hooks[0].timeout' "$C") == 120 ]] \
+  || fail "Claude PermissionRequest and PreToolUse keep a 120 s timeout for inline replies"
 ok "install creates settings.json with one entry per event"
 [[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper is copied to the stable path"
 ok "install copies the helper to the stable path"
@@ -128,6 +131,7 @@ out=$($HOOKS install codex)
   || fail "the Codex events are the snippet's, got $(events "$X")"
 [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$X") == "notify-send done" ]] || fail "the user's Codex hook stays first"
 [[ $(jq '.hooks.SessionEnd[0].hooks[0].timeout' "$X") == 3 ]] || fail "SessionEnd stays within Codex's 3 s cap"
+[[ $(jq '.hooks.PermissionRequest[0].hooks[0].timeout' "$X") == 120 ]] || fail "Codex PermissionRequest keeps a 120 s timeout for inline replies"
 [[ $out == *"/hooks"* && $out != *approved* ]] || fail "without Codex's program, install tells the user to trust the hooks"
 [[ ! -e $T/codex/config.toml ]] || fail "and makes no config.toml"
 ok "install merges the Codex hooks, and says how to trust them when it cannot ask Codex"

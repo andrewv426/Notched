@@ -21,6 +21,7 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public internal(set) var status: AgentStatus
     public let toolName: String?
     public let host: String?
+    public let replyToken: String?
     /// The session that started this one, for a subagent, and what it is called.
     public internal(set) var parent: AgentSessionID?
     public internal(set) var name: String?
@@ -45,6 +46,7 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         status = record.status
         toolName = record.toolName
         host = record.host
+        replyToken = record.replyToken
         parent = record.parent.map { AgentSessionID(tool: record.tool, session: $0) }
         name = record.name
         since = instant(record.since)
@@ -52,6 +54,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         lastHeard = instant(record.updated)
         self.liveness = record.effective(liveness)
     }
+
+    public var canReply: Bool { status.needsInput && replyToken != nil }
 }
 
 /// A row in the open panel was clicked: bring the app the agent runs in to the front, once per `at`.
@@ -117,9 +121,24 @@ public struct AgentBoard: Equatable, Sendable {
     /// Sessions whose subagents the user has unfolded.
     var expanded: Set<AgentSessionID> = []
     public private(set) var focusRequest: AgentFocusRequest?
+    public private(set) var composer: AgentReplyComposer?
+    public private(set) var replyRequest: AgentReplyRequest?
+    private var nextReplyID = 0
+    private var sending: [AgentSessionID: PendingReply] = [:]
+    private var drafts: [DraftKey: String] = [:]
     /// Turns that finished before Notched launched count as seen and closed: the agent's own app has
     /// told the user, and a relaunch must not pulse old news.
     let launchedAt: Instant
+
+    private struct PendingReply: Equatable, Sendable {
+        let id: Int
+        let token: String
+    }
+
+    private struct DraftKey: Hashable, Sendable {
+        let session: AgentSessionID
+        let stamp: Double
+    }
 
     struct Mark: Equatable, Sendable {
         let status: AgentStatus
@@ -181,6 +200,15 @@ public struct AgentBoard: Equatable, Sendable {
         for s in sessions where s.parent == nil && s.status.isFinished && s.since < launchedAt && marks[s.id] == nil {
             marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
         }
+        let tokens = Dictionary(sessions.compactMap { s in s.replyToken.map { (s.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        sending = sending.filter { tokens[$0.key] == $0.value.token }
+        drafts = drafts.filter { key, _ in current[key.session]?.1 == key.stamp }
+        if let c = composer {
+            let live = listed(c.session)
+            if live == nil || live?.canReply != true || live?.replyToken != c.token {
+                composer = nil
+            }
+        }
     }
 
     /// Clears untracked sessions past `silence`. Idempotent.
@@ -196,6 +224,7 @@ public struct AgentBoard: Equatable, Sendable {
     /// subagents, and a needs-input status stops taking the wings. A working session has nothing to dismiss.
     mutating func dismiss(_ id: AgentSessionID) {
         guard let s = listed(id), notice(s) == nil, s.status != .working else { return }
+        passthroughIfWaiting(s)
         marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: s.status.isFinished ? .cleared : .seen)
         guard s.status.isFinished else { return }
         for child in subagents(of: s) where child.status.isFinished {
@@ -215,11 +244,79 @@ public struct AgentBoard: Equatable, Sendable {
         // a finished subagent has nothing to dismiss, so it stays listed
         if s.parent == nil || s.status.needsInput { dismiss(id) }
         for child in asking { dismiss(child.id) }
+        passthroughIfWaiting(s)
+        for child in asking { passthroughIfWaiting(child) }
         focusRequest = AgentFocusRequest(session: id, host: s.host, at: now)
     }
 
     mutating func toggleSubagents(of id: AgentSessionID) {
         if expanded.remove(id) == nil { expanded.insert(id) }
+    }
+
+    mutating func beginReply(_ id: AgentSessionID) {
+        guard let s = listed(id), s.canReply, let token = s.replyToken else { return }
+        if composer?.session == id, composer?.token == token { return }
+        let text = drafts[DraftKey(session: id, stamp: s.stamp)] ?? ""
+        composer = AgentReplyComposer(session: id, token: token, stamp: s.stamp, text: text, isSending: isSending(s))
+    }
+
+    mutating func updateReplyText(_ text: String) {
+        guard var c = composer, !c.isSending else { return }
+        c.text = text
+        c.error = nil
+        composer = c
+        let key = DraftKey(session: c.session, stamp: c.stamp)
+        if text.isEmpty { drafts.removeValue(forKey: key) } else { drafts[key] = text }
+    }
+
+    mutating func cancelReply() {
+        composer = nil
+    }
+
+    mutating func sendReply(_ id: AgentSessionID, decision: AgentReplyDecision) {
+        guard let s = listed(id), s.canReply, let token = s.replyToken, !isSending(s) else { return }
+        if case .answer(let msg) = decision, msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        let reqID = emitReply(session: id, token: token, decision: decision)
+        sending[id] = PendingReply(id: reqID, token: token)
+        if var c = composer, c.session == id, c.token == token {
+            c.isSending = true
+            c.error = nil
+            composer = c
+        }
+    }
+
+    mutating func receiveReplyResult(id: Int, error: String?) {
+        guard let match = sending.first(where: { $0.value.id == id }) else { return }
+        let sessionID = match.key
+        let token = match.value.token
+        sending.removeValue(forKey: sessionID)
+        if let error {
+            if var c = composer, c.session == sessionID, c.token == token {
+                c.isSending = false
+                c.error = error
+                composer = c
+            }
+        } else {
+            if let c = composer, c.session == sessionID, c.token == token {
+                drafts.removeValue(forKey: DraftKey(session: sessionID, stamp: c.stamp))
+                composer = nil
+            } else if let s = listed(sessionID) {
+                drafts.removeValue(forKey: DraftKey(session: sessionID, stamp: s.stamp))
+            }
+        }
+    }
+
+    private mutating func emitReply(session: AgentSessionID, token: String, decision: AgentReplyDecision) -> Int {
+        nextReplyID += 1
+        replyRequest = AgentReplyRequest(id: nextReplyID, session: session, token: token, decision: decision)
+        return nextReplyID
+    }
+
+    private mutating func passthroughIfWaiting(_ s: AgentSession) {
+        if composer?.session == s.id { composer = nil }
+        guard let token = s.replyToken, !isSending(s) else { return }
+        let reqID = emitReply(session: s.id, token: token, decision: .passthrough)
+        sending[s.id] = PendingReply(id: reqID, token: token)
     }
 
     // MARK: Projections
@@ -285,6 +382,12 @@ public struct AgentBoard: Equatable, Sendable {
 
     /// Whether the user has dismissed this session's current status.
     public func isDismissed(_ s: AgentSession) -> Bool { notice(s) != nil }
+
+    /// Whether a reply for this session's current prompt is in flight.
+    public func isSending(_ s: AgentSession) -> Bool {
+        guard let pending = sending[s.id], let token = s.replyToken else { return false }
+        return pending.token == token
+    }
 
     /// The earliest instant a session expires on its own.
     var deadline: Instant? {

@@ -82,10 +82,13 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var parent: String?
     /// What a subagent is called: its type or its task, where the agent says.
     public var name: String?
+    /// Non-nil while a blocking hook waits on Notched's reply socket for this prompt.
+    public var replyToken: String?
 
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
                 since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
-                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil) {
+                promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil,
+                replyToken: String? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -102,6 +105,7 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.toolDetail = toolDetail
         self.parent = parent
         self.name = name
+        self.replyToken = replyToken
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never

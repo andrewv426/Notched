@@ -30,6 +30,16 @@ public enum NotchEvent: Equatable, Sendable {
     case agentsFinishedCleared
     /// The disclosure on an Agents row: its subagents unfold or fold away.
     case agentSubagentsToggled(AgentSessionID)
+    /// Opens the inline reply composer for a waiting session.
+    case agentReplyBegin(AgentSessionID)
+    /// Edits the inline reply composer text.
+    case agentReplyTextChanged(String)
+    /// Closes the inline reply composer, keeping the draft.
+    case agentReplyCancel
+    /// Sends a reply decision (allow, deny, answer, passthrough) to a waiting hook.
+    case agentReplySend(AgentSessionID, AgentReplyDecision)
+    /// The reply server finished handling the request with this id.
+    case agentReplyResult(Int, error: String?)
     /// A chip in the open notch's top strip was clicked. The music page only while something plays.
     case showPage(PanelPage)
 
@@ -202,6 +212,16 @@ public struct NotchState: Equatable, Sendable {
             agents.clearFinished()
         case .agentSubagentsToggled(let id):
             agents.toggleSubagents(of: id)
+        case .agentReplyBegin(let id):
+            if surface.isOpen, page == .agents { agents.beginReply(id) }
+        case .agentReplyTextChanged(let text):
+            agents.updateReplyText(text)
+        case .agentReplyCancel:
+            agents.cancelReply()
+        case .agentReplySend(let id, let decision):
+            agents.sendReply(id, decision: decision)
+        case .agentReplyResult(let id, let error):
+            agents.receiveReplyResult(id: id, error: error)
         case .showPage(let p):
             if surface.isOpen, p != .music || media.nowPlaying != nil {
                 page = p
@@ -242,6 +262,7 @@ public struct NotchState: Equatable, Sendable {
         if case .running = before, case .finished(let f) = countdown {
             selection = f.phase.next
         }
+        surface.setComposing(acceptsKeyInput, at: now)
         surface.settle(at: now)
         agents.settle(at: now)
         media.settle(at: now)
@@ -251,10 +272,13 @@ public struct NotchState: Equatable, Sendable {
             if page == .timer { countdown.acknowledge() }
         }
         if page == .music, media.nowPlaying == nil { page = .timer }
+        if !surface.isOpen || page != .agents { agents.cancelReply() }
+        surface.setComposing(acceptsKeyInput, at: now)
         if !surface.isOpen || page != .status { system.showUsage(false) }
         saving.settle(showingMusic: surface.isOpen && page == .music, playing: media.nowPlaying)
         if surface.isOpen, page == .agents {
-            agentsBody = max(AgentListMetrics.body(for: agents.groups), wasListingAgents ? agentsBody : 0)
+            agentsBody = max(AgentListMetrics.body(for: agents.groups, composing: agents.composer != nil),
+                             wasListingAgents ? agentsBody : 0)
         }
     }
 
@@ -338,6 +362,9 @@ public struct NotchState: Equatable, Sendable {
     /// `panel.ignoresMouseEvents = !capturesPointer`. The same rect as the click target, so the
     /// window takes clicks exactly where the black shape is and nowhere else on the menu bar.
     public var capturesPointer: Bool { surface.isPointerInside }
+
+    /// Whether the open panel should accept keyboard input for an inline agent reply.
+    public var acceptsKeyInput: Bool { surface.isOpen && page == .agents && agents.composer != nil }
 
     /// Non-nil while a finished run should pulse. Once acknowledged it never comes back for the same
     /// run, so closing the notch again does not pulse again.

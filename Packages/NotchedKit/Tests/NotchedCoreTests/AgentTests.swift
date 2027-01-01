@@ -790,3 +790,164 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.activeRect.height > folded && geometry.canvas.contains(s.activeRect))
     }
 }
+
+@Suite struct AgentReplyTests {
+    private func replyable(_ name: String, _ status: AgentStatus, token: String? = "tok-1",
+                           since: Double = 1, at seen: Double = 1, toolName: String? = "Bash") -> AgentSession {
+        let record = AgentRecord(tool: .claude, session: name, cwd: "/Users/me/src/Notched", status: status,
+                                 toolName: toolName, since: wall0 + since, updated: wall0 + since, ended: false,
+                                 pid: 1, pidStart: 1, host: "com.t3tools.t3code", replyToken: token)
+        return AgentSession(record: record, liveness: .alive, wallNow: wall0 + seen, now: secs(seen))
+    }
+
+    private func json(_ text: String?) -> [String: Any]? {
+        guard let text else { return nil }
+        return (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    @Test func wireRoundTripsRegistrationAndDecisions() {
+        let reg = AgentReplyWire.Registration(token: "t-1", tool: .claude, session: "s-1", kind: .permission)
+        let line = AgentReplyWire.registrationLine(reg)
+        #expect(line.last == 0x0A)
+        #expect(AgentReplyWire.parseRegistration(Data(line.dropLast())) == reg)
+
+        let decisions: [AgentReplyDecision] = [.allow, .deny(nil), .deny("not now"), .answer("use v2"), .passthrough]
+        for decision in decisions {
+            let encoded = AgentReplyWire.decisionLine(decision)
+            #expect(encoded.last == 0x0A)
+            #expect(AgentReplyWire.parseDecision(Data(encoded.dropLast())) == decision)
+        }
+    }
+
+    @Test func replyKindMatchesOnlyBlockingHooks() {
+        let claudePerm = Data(#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#.utf8)
+        let claudeNotif = Data(#"{"session_id":"s1","hook_event_name":"Notification","notification_type":"permission_prompt"}"#.utf8)
+        let claudeAsk = Data(#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"AskUserQuestion"}"#.utf8)
+        let codexPerm = Data(#"{"session_id":"s1","hook_event_name":"PermissionRequest","tool_name":"Bash"}"#.utf8)
+
+        #expect(AgentReplyWire.replyKind(payload: claudePerm, tool: .claude, event: .permission("Bash")) == .permission)
+        #expect(AgentReplyWire.replyKind(payload: claudeNotif, tool: .claude, event: .permission(nil)) == nil)
+        #expect(AgentReplyWire.replyKind(payload: claudeAsk, tool: .claude, event: .question("AskUserQuestion")) == .question)
+        #expect(AgentReplyWire.replyKind(payload: codexPerm, tool: .codex, event: .permission("Bash")) == .permission)
+        #expect(AgentReplyWire.replyKind(payload: claudePerm, tool: .cursor, event: .permission("Bash")) == nil)
+    }
+
+    @Test func hookStdoutFormatsPermissionQuestionAndPassthrough() {
+        #expect(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .passthrough) == nil)
+        #expect(AgentReplyWire.hookStdout(tool: .codex, kind: .permission, decision: .passthrough) == "{}")
+
+        let allow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .allow))?["hookSpecificOutput"] as? [String: Any]
+        #expect(allow?["hookEventName"] as? String == "PermissionRequest")
+        #expect((allow?["decision"] as? [String: Any])?["behavior"] as? String == "allow")
+
+        let denyNoMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("   ")))?["hookSpecificOutput"] as? [String: Any]
+        let denyDecision = denyNoMsg?["decision"] as? [String: Any]
+        #expect(denyDecision?["behavior"] as? String == "deny" && denyDecision?["message"] == nil)
+
+        let denyWithMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("use rg")))?["hookSpecificOutput"] as? [String: Any]
+        #expect((denyWithMsg?["decision"] as? [String: Any])?["message"] as? String == "use rg")
+
+        let qAllow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .allow))?["hookSpecificOutput"] as? [String: Any]
+        #expect(qAllow?["hookEventName"] as? String == "PreToolUse")
+        #expect(qAllow?["permissionDecision"] as? String == "allow")
+
+        let qAnswer = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer("option B")))?["hookSpecificOutput"] as? [String: Any]
+        #expect(qAnswer?["permissionDecision"] as? String == "deny")
+        #expect(qAnswer?["permissionDecisionReason"] as? String == "The user answered directly: option B")
+    }
+
+    @Test func composerPreservesDraftAndHandlesSendAndError() {
+        var s = launched()
+        let item = replyable("a", .question, token: "tok-1", toolName: "AskUserQuestion")
+        s.reduce(.agents([item]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        #expect(s.page == .agents && !s.acceptsKeyInput)
+
+        s.reduce(.agentReplyBegin(id("a")), at: secs(3))
+        #expect(s.acceptsKeyInput && s.agents.composer?.text == "")
+
+        s.reduce(.agentReplyTextChanged("pick postgres"), at: secs(4))
+        s.reduce(.agentReplyCancel, at: secs(5))
+        #expect(!s.acceptsKeyInput && s.agents.composer == nil)
+
+        s.reduce(.agentReplyBegin(id("a")), at: secs(6))
+        #expect(s.agents.composer?.text == "pick postgres")
+
+        // whitespace-only answers are ignored
+        s.reduce(.agentReplySend(id("a"), .answer("   ")), at: secs(7))
+        #expect(s.agents.replyRequest == nil)
+
+        s.reduce(.agentReplySend(id("a"), .answer("pick postgres")), at: secs(8))
+        let reqID = s.agents.replyRequest?.id
+        #expect(reqID == 1 && s.agents.replyRequest?.decision == .answer("pick postgres"))
+        #expect(s.agents.isSending(item) && s.agents.composer?.isSending == true)
+
+        // error keeps composer open and clears sending
+        s.reduce(.agentReplyResult(1, error: "Prompt already closed"), at: secs(9))
+        #expect(!s.agents.isSending(item))
+        #expect(s.agents.composer?.isSending == false && s.agents.composer?.error == "Prompt already closed")
+
+        // retry succeeds, clears composer and draft
+        s.reduce(.agentReplySend(id("a"), .answer("pick postgres")), at: secs(10))
+        #expect(s.agents.replyRequest?.id == 2)
+        s.reduce(.agentReplyResult(2, error: nil), at: secs(11))
+        #expect(s.agents.composer == nil && !s.acceptsKeyInput)
+
+        s.reduce(.agentReplyBegin(id("a")), at: secs(12))
+        #expect(s.agents.composer?.text == "")
+    }
+
+    @Test func activateAndDismissEmitPassthroughWhenWaiting() {
+        var s = launched()
+        s.reduce(.agents([replyable("a", .permission, token: "tok-a"), replyable("b", .permission, token: "tok-b")]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+
+        s.reduce(.agentDismissed(id("a")), at: secs(3))
+        #expect(s.agents.replyRequest == AgentReplyRequest(id: 1, session: id("a"), token: "tok-a", decision: .passthrough))
+
+        s.reduce(.agentActivated(id("b")), at: secs(4))
+        #expect(s.agents.replyRequest == AgentReplyRequest(id: 2, session: id("b"), token: "tok-b", decision: .passthrough))
+        #expect(!s.surface.isOpen)
+    }
+
+    @Test func snapshotChangeClosesStaleComposerAndClearsSending() {
+        var s = launched()
+        let first = replyable("a", .permission, token: "tok-1")
+        s.reduce(.agents([first]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        s.reduce(.agentReplyBegin(id("a")), at: secs(3))
+        s.reduce(.agentReplySend(id("a"), .allow), at: secs(4))
+        #expect(s.agents.isSending(first))
+
+        let next = replyable("a", .permission, token: "tok-2", since: 5, at: 5)
+        s.reduce(.agents([next]), at: secs(5))
+        #expect(s.agents.composer == nil && !s.agents.isSending(next))
+    }
+
+    @Test func composingHoldsSurfaceOnPointerLeaveButOutsideClickCloses() {
+        var s = launched()
+        s.reduce(.agents([replyable("a", .question, token: "tok-1")]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        let beforeHeight = s.activeRect.height
+        s.reduce(.agentReplyBegin(id("a")), at: secs(3))
+        #expect(s.acceptsKeyInput && s.activeRect.height > beforeHeight && geometry.canvas.contains(s.activeRect))
+
+        // leaving the notch does not close while composing
+        s.reduce(.pointerMoved(farAway, dragging: false), at: secs(4))
+        #expect(s.nextDeadline == nil)
+        s.reduce(.tick, at: secs(10))
+        #expect(s.surface.isOpen && s.acceptsKeyInput)
+
+        // switching pages cancels the composer and re-enables grace close
+        s.reduce(.showPage(.timer), at: secs(11))
+        #expect(!s.acceptsKeyInput && s.agents.composer == nil && s.nextDeadline != nil)
+
+        // re-open composer before grace expires, then click outside closes immediately
+        s.reduce(.pointerMoved(onNotch, dragging: false), at: secs(11.2))
+        s.reduce(.showPage(.agents), at: secs(11.2))
+        s.reduce(.agentReplyBegin(id("a")), at: secs(12))
+        #expect(s.acceptsKeyInput)
+        s.reduce(.pointerDown(farAway), at: secs(13))
+        #expect(!s.surface.isOpen && !s.acceptsKeyInput && s.agents.composer == nil)
+    }
+}

@@ -144,14 +144,15 @@ public enum AgentListMetrics {
     public static let groupGap: CGFloat = 8
     public static let top: CGFloat = 4
     public static let bottom: CGFloat = 12
+    public static let composer: CGFloat = 88
     /// Taller lists scroll.
     static let maxBody: CGFloat = 236
 
-    static func body(for groups: [AgentGroup]) -> CGFloat {
+    static func body(for groups: [AgentGroup], composing: Bool = false) -> CGFloat {
         let rows = groups.reduce(0) { $0 + $1.sessions.count }
         let subagents = groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.shown.count } }
         let height = top + bottom + CGFloat(groups.count) * header + CGFloat(rows) * row + CGFloat(subagents) * subagent
-            + CGFloat(max(groups.count - 1, 0)) * groupGap
+            + CGFloat(max(groups.count - 1, 0)) * groupGap + (composing ? composer : 0)
         return min(height, maxBody)
     }
 }
