@@ -14,9 +14,24 @@ export NOTCHED_ANTIGRAVITY_HOOKS="$T/gemini/config/hooks.json"
 export NOTCHED_T3_ANTIGRAVITY_DIR="$T/t3-antigravity"
 export NOTCHED_SUPPORT_DIR="$T/support"
 export NOTCHED_APP="$T/Notched.app"
+export NOTCHED_CODEX=""
 unset CODEX_HOME
 mkdir -p "$HOME" "$NOTCHED_APP/Contents/Helpers"
-printf '#!/bin/sh\necho "$@" >> "%s/helper-calls"\n' "$T" >"$NOTCHED_APP/Contents/Helpers/notched-agent"
+# Stands in for the helper, and for what Codex does when the helper asks it: one line for the trust.
+cat >"$NOTCHED_APP/Contents/Helpers/notched-agent" <<SH
+#!/bin/sh
+if [ "\$1" != codex ]; then echo "\$@" >> "$T/helper-calls"; exit 0; fi
+printf '%s\n' "\$2" "\$3" "\$4" > "$T/codex-asked"
+[ "\$3" = "$T/codex-program" ] || exit 1
+touch "\$CODEX_HOME/config.toml"
+if [ "\$2" = approve ]; then
+  grep -q trusted "\$CODEX_HOME/config.toml" || echo '# trusted' >> "\$CODEX_HOME/config.toml"
+  echo approved
+else
+  sed -i '' '/trusted/d' "\$CODEX_HOME/config.toml"
+  echo forgot
+fi
+SH
 chmod 755 "$NOTCHED_APP/Contents/Helpers/notched-agent"
 
 HOOKS=Scripts/agent-hooks.sh
@@ -32,6 +47,10 @@ backups() { ls "$1".notched-backup-* 2>/dev/null | wc -l | tr -d ' '; }
 if $HOOKS install >/dev/null 2>&1; then fail "install with no agent folder fails"; fi
 [[ ! -e $T/claude && ! -e $T/codex ]] || fail "and creates nothing"
 ok "install finds no agent and changes nothing"
+$HOOKS uninstall >/dev/null || fail "uninstall with no agent folder has nothing to do"
+ok "uninstall with no agent folder is fine"
+[[ -z $($HOOKS list) ]] || fail "list prints nothing when no agent is found"
+ok "list prints nothing with no agent"
 
 # Claude Code
 C=$NOTCHED_CLAUDE_SETTINGS
@@ -109,12 +128,37 @@ out=$($HOOKS install codex)
   || fail "the Codex events are the snippet's, got $(events "$X")"
 [[ $(jq -r '.hooks.Stop[0].hooks[0].command' "$X") == "notify-send done" ]] || fail "the user's Codex hook stays first"
 [[ $(jq '.hooks.SessionEnd[0].hooks[0].timeout' "$X") == 3 ]] || fail "SessionEnd stays within Codex's 3 s cap"
-[[ $out == *"/hooks"* ]] || fail "install tells the user to trust the hooks in Codex"
-ok "install merges the Codex hooks and says how to trust them"
+[[ $out == *"/hooks"* && $out != *approved* ]] || fail "without Codex's program, install tells the user to trust the hooks"
+[[ ! -e $T/codex/config.toml ]] || fail "and makes no config.toml"
+ok "install merges the Codex hooks, and says how to trust them when it cannot ask Codex"
 [[ $($HOOKS install codex) == *"unchanged"* ]] || fail "a second Codex install changes nothing"
 $HOOKS uninstall codex >/dev/null
 [[ $(jq . "$X") == "$original" ]] || fail "uninstall restores the Codex file exactly"
 ok "Codex install is idempotent and uninstall restores the file"
+
+# Codex's trust, which the helper asks Codex itself for. The program that does not answer comes first.
+G="$T/codex/config.toml"
+printf 'model = "x"\n' >"$G"
+export NOTCHED_CODEX="$T/codex-broken"$'\n'"$T/codex-program"
+out=$($HOOKS install codex)
+[[ $out == *"approved the hooks in Codex"* && $out != *"/hooks,"* ]] || fail "install has Codex trust the hooks, got: $out"
+[[ $(cat "$T/codex-asked") == "approve"$'\n'"$T/codex-program"$'\n'"$(print codex | jq -r '.hooks.Stop[0].hooks[0].command')" ]] \
+  || fail "it names exactly the command it installed, got: $(cat "$T/codex-asked")"
+[[ $out == *"updated $G"* && $(cat "$G".notched-backup-*) == 'model = "x"' ]] || fail "config.toml is backed up and reported, got: $out"
+ok "install has Codex trust the hooks, with a backup of its settings"
+[[ $($HOOKS install codex) != *"updated"* && $(backups "$G") == 1 ]] || fail "a second install changes nothing and leaves no backup"
+ok "trusting them again changes nothing"
+rm -f "$T/codex-asked"
+$HOOKS install cursor >/dev/null; $HOOKS uninstall cursor >/dev/null
+[[ ! -e $T/codex-asked ]] || fail "Codex is only asked about its own hooks"
+$HOOKS uninstall codex >/dev/null
+[[ $(cat "$G") == 'model = "x"' && $(jq . "$X") == "$original" ]] || fail "uninstall takes the trust back, got: $(cat "$G")"
+rm -f "$T/codex-asked"
+$HOOKS uninstall codex >/dev/null
+[[ ! -e $T/codex-asked ]] || fail "with no hooks there is nothing to take back"
+ok "uninstall has Codex forget the hooks"
+export NOTCHED_CODEX=""
+rm -f "$G"*
 
 # Cursor: commands listed directly under each event, with a version.
 U=$NOTCHED_CURSOR_HOOKS
@@ -186,6 +230,21 @@ rm -rf "$NOTCHED_T3_ANTIGRAVITY_DIR"
 mv "$T/gemini.aside" "$T/gemini"
 ok "Antigravity hooks cover T3 Code's --gemini-dir provider folders"
 
+# What the app reads for its dialog.
+mkdir -p "$NOTCHED_T3_ANTIGRAVITY_DIR/inst-1" "$T/claude"
+$HOOKS install codex >/dev/null
+before=$(find "$T" -type f | sort | xargs -I{} shasum {})
+[[ $($HOOKS list) == "claude	off	$C
+codex	on	$X
+cursor	off	$U
+antigravity	off	$A
+antigravity	off	$T3A" ]] || fail "list names each agent's files and whether they have our hooks, got: $($HOOKS list)"
+[[ $($HOOKS list codex) == "codex	on	$X" ]] || fail "list takes agent names"
+[[ $(find "$T" -type f | sort | xargs -I{} shasum {}) == "$before" ]] || fail "list changes nothing"
+$HOOKS uninstall codex >/dev/null
+rm -rf "$NOTCHED_T3_ANTIGRAVITY_DIR"
+ok "list names every hooks file and changes nothing"
+
 # With no agent named, every agent whose folder exists, and nothing else.
 rm -rf "$T/cursor" "$T/claude"
 out=$($HOOKS install)
@@ -197,6 +256,105 @@ $HOOKS uninstall codex >/dev/null
 $HOOKS uninstall >/dev/null
 [[ ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the helper goes with the last agent"
 ok "the helper stays until no agent uses it"
+
+# Files edited by hand lose nothing.
+C=$NOTCHED_CLAUDE_SETTINGS
+mkdir -p "$T/claude" "$T/codex"
+rm -f "$C"* "$X"*
+$HOOKS install claude >/dev/null
+jq '.hooks.Stop[0].hooks += [{type: "command", command: "say mine"}] | .hooks.PreCompact = []' "$C" >"$T/edited"
+cp "$T/edited" "$C"
+$HOOKS install claude >/dev/null
+[[ $(ours "$C") == 11 && $(jq -c '[.hooks.Stop[].hooks[].command | select(. == "say mine")]' "$C") == '["say mine"]' ]] \
+  || fail "install keeps a hook added by hand to one of our groups"
+$HOOKS uninstall claude >/dev/null
+[[ $(jq -c . "$C") == '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say mine"}]}],"PreCompact":[]}}' ]] \
+  || fail "uninstall keeps what was added by hand, got $(jq -c . "$C")"
+$HOOKS install antigravity >/dev/null
+jq '.notched.enabled = false | .notched.Stop += [{type: "command", command: "say mine"}]' "$A" >"$T/edited"
+cp "$T/edited" "$A"
+$HOOKS install antigravity >/dev/null
+[[ $(jq -c '[.notched.enabled, (.notched.Stop | length)]' "$A") == '[false,2]' ]] || fail "install keeps edits to the notched bundle"
+$HOOKS uninstall antigravity >/dev/null
+[[ $(jq -c .notched "$A") == '{"Stop":[{"type":"command","command":"say mine"}],"enabled":false}' ]] \
+  || fail "uninstall keeps edits to the notched bundle, got $(jq -c .notched "$A")"
+ok "hooks added by hand among ours are kept"
+
+printf '{ "model": "opus" }\n"rest": 1 }\n' >"$X"
+rm -f "$C"*
+echo '{}' >"$C"
+before=$(cat "$X" "$C")
+if out=$($HOOKS install claude codex 2>&1); then fail "install refuses a file with text after its JSON"; fi
+[[ $(cat "$X" "$C") == "$before" && $(backups "$C") == 0 && ! -e $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] \
+  || fail "one file that cannot be read leaves every file and the helper alone"
+[[ $out == *"$X"* ]] || fail "and the error names the file, got: $out"
+ok "nothing is written unless every file can be read"
+
+# Two changes within one second, as Add Hooks and then Remove Hooks can be. `date` stands still here.
+mkdir -p "$T/clock"
+printf '#!/bin/sh\necho 20260101-000000\n' >"$T/clock/date"
+chmod 755 "$T/clock/date"
+rm -f "$C"*
+printf '{"model":"opus"}' >"$C"
+PATH="$T/clock:$PATH" $HOOKS install claude >/dev/null
+PATH="$T/clock:$PATH" $HOOKS uninstall claude >/dev/null
+PATH="$T/clock:$PATH" $HOOKS install claude >/dev/null
+[[ $(backups "$C") == 3 && $(cat "$C.notched-backup-20260101-000000") == '{"model":"opus"}' ]] \
+  || fail "a backup is never overwritten, got $(ls "$T/claude")"
+ok "changes within one second each keep their own backup"
+
+# Settings can hold tokens, and people paste terminal output.
+rm -f "$C"*
+printf '{"env":{"API_TOKEN":"fake-secret"},"model":"opus"}' >"$C"
+out=$($HOOKS install claude 2>&1; $HOOKS uninstall claude 2>&1)
+[[ $out == *"updated $C"* && $out != *fake-secret* && $out != *API_TOKEN* ]] || fail "nothing from the settings is printed, got: $out"
+ok "install and uninstall print no part of the settings"
+
+# The helper's records hold excerpts of prompts, so they go when it goes.
+records="$NOTCHED_SUPPORT_DIR/agents"
+mkdir -p "$records/claude-folder.json"
+rm -f "$X"
+$HOOKS install claude codex >/dev/null
+touch "$records/claude-1a2b-3c.json" "$records/codex-9.json" "$records/.cursor-7.json.412.tmp" "$records/notes.json" "$records/claude-1 copy.json"
+$HOOKS uninstall claude >/dev/null
+[[ -e $records/claude-1a2b-3c.json ]] || fail "records stay while Codex still uses the helper"
+out=$($HOOKS uninstall codex)
+[[ $(ls -A "$records") == $'claude-1 copy.json\nclaude-folder.json\nnotes.json' ]] \
+  || fail "the records go with the helper, and nothing else does, got: $(ls -A "$records")"
+[[ $out == *"cleared the session records in $records"* ]] || fail "and uninstall says so, got: $out"
+[[ $($HOOKS uninstall) != *cleared* ]] || fail "with no records there is nothing to say"
+rm -rf "$records"
+ok "the session records are deleted with the helper"
+
+mkdir -p "$T/dotfiles"
+echo '{ "model": "opus" }' >"$T/dotfiles/claude.json"
+chmod 644 "$T/dotfiles/claude.json"
+rm -f "$C"
+ln -s ../dotfiles/claude.json "$C"
+$HOOKS install claude >/dev/null
+[[ -L $C && $(ours "$T/dotfiles/claude.json") == 11 ]] || fail "a linked settings file stays a link"
+[[ $(/usr/bin/stat -f %Lp "$T/dotfiles/claude.json") == 644 ]] || fail "and the file keeps its mode"
+$HOOKS uninstall claude >/dev/null
+[[ $(jq -c . "$T/dotfiles/claude.json") == '{"model":"opus"}' ]] || fail "uninstall works through the link"
+rm -f "$C"*
+ln -s ../dotfiles/gone.json "$C"
+if $HOOKS install claude >/dev/null 2>&1; then fail "a link to a missing file is refused"; fi
+[[ -L $C ]] || fail "and left alone"
+rm -f "$C" "$X"
+ok "a linked file stays a link and keeps its mode"
+
+# A downloaded app's files carry com.apple.quarantine, and macOS can block a quarantined helper that
+# an agent runs. The fake helper here is only copied while it has the flag, never run.
+mkdir -p "$T/claude"
+xattr -w com.apple.quarantine "0081;00000000;Safari;" "$NOTCHED_APP/Contents/Helpers/notched-agent"
+$HOOKS install claude >/dev/null
+[[ $(xattr "$NOTCHED_SUPPORT_DIR/bin/notched-agent") != *com.apple.quarantine* ]] \
+  || fail "the installed helper carries the app's quarantine flag"
+[[ -x $NOTCHED_SUPPORT_DIR/bin/notched-agent ]] || fail "the installed helper can be run"
+cmp -s "$NOTCHED_APP/Contents/Helpers/notched-agent" "$NOTCHED_SUPPORT_DIR/bin/notched-agent" || fail "the installed helper is the app's"
+xattr -d com.apple.quarantine "$NOTCHED_APP/Contents/Helpers/notched-agent"
+$HOOKS uninstall claude >/dev/null
+ok "the installed helper does not carry the app's quarantine flag"
 
 # The hook commands, run the way each agent runs them (through sh).
 run() { sh -c "$1" </dev/null 2>&1; }

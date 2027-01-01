@@ -3,7 +3,7 @@
 ## Before you commit
 
 ```bash
-./Scripts/verify.sh          # package build, all tests, app build, disk image, install into /Applications (--no-dmg skips both)
+./Scripts/verify.sh          # package build, all tests, app build, disk image, install into /Applications (--no-dmg skips both, and the release check)
 ./Scripts/verify.sh --ui     # also the in-app self-test (in the background)
 Scripts/vm-selftest.sh       # the self-test in the foreground in the Tart VM
 ```
@@ -39,6 +39,18 @@ git config commit.template .gitmessage
 
 The title follows the commit format. Fill in the description from [the template](.github/pull_request_template.md): what changes, why, a table of changed files, visuals for UI changes (the self-test writes PNGs to `.build/selftest/`), and how it was checked, including what was not tested.
 
+## Releases
+
+A release is a disk image on GitHub Releases: Apple silicon only, ad-hoc signed and not notarized. Never sign it with a certificate, because a certificate names its owner.
+
+1. Raise `MARKETING_VERSION` in `project.yml` in its own PR and merge it.
+2. On an up-to-date `main` with no local changes, run `Scripts/release.sh`. It builds from scratch, runs `Scripts/release-check.sh` on the image and writes the `.sha256` beside it. The check refuses a build that other processes can attach to, that is not hardened, that has a second architecture or a certificate, or that contains a name, path or email address from your Mac.
+3. Run `Scripts/release.sh --draft`. It builds again and puts the image, the checksum and short notes in a draft release. It never publishes.
+4. Download the image from the draft with a browser, on a Mac or account that has never run Notched. Open it through System Settings › Privacy & Security › Open Anyway, and check that the timer and music work.
+5. Publish the draft on GitHub, which creates the tag.
+
+`Scripts/release.sh --rehearsal` tries all of this from any branch. Its image goes to `.build/rehearsal/` and is never uploaded.
+
 ## Where things go
 
 | Change | Place | Test it in |
@@ -59,5 +71,6 @@ The title follows the commit format. Fill in the description from [the template]
 | A colour, an animation, an icon, the notch meter | `App/Notch/Style.swift`, `Glyph.swift`, `Notches.swift` | `App/Debug/SelfTest.swift` snapshots |
 | A page of the open notch | `App/Notch/TimerPage.swift`, `MusicViews.swift`, `AgentPage.swift`, `StatusPage.swift` | `App/Debug/SelfTest.swift` snapshots |
 | The closed notch | `App/Notch/NotchView.swift` | `App/Debug/SelfTest.swift` snapshots |
+| What a build must not contain before it is given to anyone | `Scripts/release-check.sh` | `Scripts/release-check-test.sh` |
 
 Rules belong in the package, where they run headless in milliseconds. `App/` turns input into `NotchEvent`s and matches AppKit to `NotchState`'s projections; it makes no decisions. If you are about to write an `if` about timer or opening behaviour in `App/`, it belongs in `NotchState.reduce`.

@@ -1,119 +1,85 @@
-<img src="docs/icon.png" width="96" alt="The Notched icon: a dial whose twelve o'clock is the MacBook notch">
+<img src="docs/icon.png" width="80" alt="Notched app icon">
 
 # Notched
 
-A macOS app that turns the MacBook notch into a focus timer and shows which coding agents are working and which need you.
+See when your coding agents finish or need you, right in your MacBook’s notch.
 
-<!-- VIDEO GOES HERE: the launch video, above the picture. -->
+Start a task in Claude Code, switch to a code review, and keep working. When the notch lights up, click it to see which project needs you. Click a row to bring the agent’s app forward and respond there.
 
-<img src="docs/images/timer.png" width="600" alt="The open notch: a 15 minute focus timer with a tape of minutes to drag">
+**[Download for macOS](https://github.com/andrewv426/Notched/releases)**
 
-## What it does
+Free and open source for Apple silicon Macs running macOS 26 or later.
 
-- **Timer.** Click the notch, drag to set 1 to 180 minutes, press play. The closed notch shows the time left.
-- **Coding agents.** Claude Code, Codex, Cursor and Antigravity sessions, with project, branch and latest step. Click one to bring its app forward.
-- **Music.** See and control what plays in Spotify, Music or a browser tab.
-- **Your Mac.** CPU, memory, power, storage and network, and the apps using them.
+<img src="docs/images/agents.png" width="490" alt="A Claude Code task waiting for permission and two tasks still running">
 
-On a screen without a notch it is a small pill. The [guide](docs/guide.md) covers every page.
-
-| Agents | Status |
-|---|---|
-| <img src="docs/images/agents.png" width="400" alt="The Agents page: two sessions need you, one is working"> | <img src="docs/images/status.png" width="400" alt="The Status page, with a chart of recent network traffic"> |
+Notched also works without a notch. It appears at the top of your display. Click to open it, move away to close it, or right-click the open panel for settings.
 
 ## Install
 
-You need macOS 26 or later on Apple silicon.
+1. Download `Notched-0.1.0.dmg` from [GitHub Releases](https://github.com/andrewv426/Notched/releases). If no build is listed yet, you can [build from source](#build-from-source).
+2. Open the disk image, drag **Notched** into **Applications**, then open it from there.
+3. This build is ad-hoc signed and **not notarized by Apple**. If macOS says it cannot verify the developer, dismiss the warning. Only if you trust the download, go to **System Settings → Privacy & Security** and choose **Open Anyway** for Notched. [Apple’s guide to opening apps safely](https://support.apple.com/en-us/102445) explains the warning.
 
-1. Download `Notched-0.1.0.dmg` and `Notched-0.1.0.dmg.sha256` from [Releases](https://github.com/andrewv426/Notched/releases) and check that the download is intact:
+<details>
+<summary>Check the download before opening it</summary>
 
-   ```bash
-   cd ~/Downloads && shasum -a 256 -c Notched-0.1.0.dmg.sha256
-   ```
-
-2. Open the disk image and drag Notched to Applications.
-3. Open Notched. macOS blocks it the first time. Close the message without moving the app to the Trash.
-4. In System Settings > Privacy & Security, scroll down, click **Open Anyway** and confirm with your password. The button stays for about an hour.
-
-Notched is not notarized, meaning Apple has not checked it for malware, because that needs a paid developer membership this project does not have. Read [Apple's advice](https://support.apple.com/en-us/102445) first, or [build it from source](#build-from-source) if you prefer not to trust a download.
-
-To start Notched with your Mac, right-click the open notch and choose `Open at Login`. It is grey until Notched is in Applications.
-
-## Set up coding agents
-
-1. Right-click the open notch and choose `Set Up Coding Agents…`. It lists the agents it found and the files it will change.
-2. Click `Add Hooks`.
-3. For Codex, start `codex`, type `/hooks`, and trust the Notched entries. Codex ignores them until you do.
-
-| Agent | File that gets the hooks |
-|---|---|
-| Claude Code | `~/.claude/settings.json` |
-| Codex | `~/.codex/hooks.json` |
-| Cursor | `~/.cursor/hooks.json` |
-| Antigravity | `~/.gemini/config/hooks.json` and `~/.t3/userdata/providers/antigravity/*/config/hooks.json` |
-
-Your other settings stay, and each file is backed up before it changes. To read the hooks first:
+Save the matching `.sha256` file from the same release alongside the disk image. If both are in Downloads, run
 
 ```bash
-bash /Applications/Notched.app/Contents/Resources/agent-hooks.sh print
+cd ~/Downloads
+shasum -a 256 -c Notched-0.1.0.dmg.sha256
 ```
 
-[Coding agents](docs/coding-agents.md) lists what each agent can and cannot report.
+Expect `Notched-0.1.0.dmg: OK`. If the check fails, discard the download.
 
-## Privacy and security
+</details>
 
-**Network.** Notched makes no internet connections: no account, analytics or update check. Its one socket is local, to the separate player [yt-rust](https://github.com/andrewv426/yt-rust), and is used only after you press its save button. yt-rust then talks to YouTube.
+## Connect your agents
 
-**What it reads and keeps only in memory**
+On first launch, the tour offers to connect **Claude Code, Codex, Cursor and Antigravity**. Choose **Details** to see which files will change. Choose **Connect** to add hooks for the detected agents, or **Not now** to skip. Starting at login is a separate choice.
 
-- What is playing, through a bundled script run by `/usr/bin/perl`, because macOS tells only Apple's own programs.
-- The Mac's load figures, and running processes while the Status page shows.
-- The pointer's position and clicks, but never the keyboard.
-- T3 Code's database, opened read-only while T3 Code runs, with or without the hooks: chat titles, project folders, and which agent started which.
+- Restart agents that were already open. Notched asks Codex to trust its own hooks automatically. Only if setup asks you to, open Codex, type `/hooks` and trust the Notched entries.
+- To change your setup later, right-click the open notch and choose **Set Up Coding Agents…** or replay the tour with **Show Welcome**.
+- **Show T3 Code Threads** is off by default. Enable it separately in the same menu to group delegated tasks by thread. You can turn it off at any time.
+- Expand the count beside a session to see its subagents. Support for permission requests and subagents [varies by agent](docs/coding-agents.md#what-each-agent-can-show).
 
-**What the hooks do.** Each one hands the agent's event, which can include your full prompt and the tool's input, to a small helper. The helper saves a short record, drops the rest, and never approves or blocks anything.
+## Timer, music and Mac status
 
-**What it stores.** One record per session or subagent, in `~/Library/Application Support/Notched/agents`, readable only by your user account. [It holds](docs/coding-agents.md#what-a-record-holds) the session's folder, status, times and process, and up to three excerpts of at most 120 characters: your last prompt, the latest command or file name, and a subagent's task. The helper replaces common forms of passwords and keys with `…`, but it cannot know every one, so an excerpt can still hold a secret.
+| Focus | Status |
+|---|---|
+| <img src="docs/images/timer.png" width="420" alt="A 15-minute focus timer with a draggable scale"> | <img src="docs/images/status.png" width="420" alt="A chart of recent network activity"> |
 
-The helper deletes a session's record when the agent reports that the session ended. While Notched runs, it also deletes the record of any agent whose process is gone, or after six quiet hours if it has no process ID. Clearing a row does not delete its record.
+Drag the scale to set a focus timer. The countdown stays visible when the notch closes. You can also skip tracks in Spotify or Apple Music and check CPU, memory, power, disk space and network activity. The [guide](docs/guide.md) covers the controls and shortcuts.
 
-**Permission questions.** macOS may ask whether Notched can access a protected folder such as Documents when an agent works there, because Notched reads the project's Git branch. If you decline, the row shows the folder's name and no branch. macOS can ask again after an update: without a developer signature, each version counts as a new app. Notched does not use Accessibility, Screen Recording or Automation.
+## Privacy
 
-**No sandbox.** Notched can reach the same files you can. Its code sets these limits, not macOS.
+Notched runs locally without an account, analytics or an update service. It reads playback information, system counters and pointer events to update the panel. The optional [yt-rust](docs/guide.md#save-to-a-playlist) integration sends playlist requests to a local player, which contacts YouTube.
+
+**Agent hooks** save [one local record per session or subagent](docs/coding-agents.md#what-a-record-holds) in `~/Library/Application Support/Notched/agents`. Records can include project paths and up to 120 characters each of a prompt, command and subagent task. Common secrets are masked, but sensitive text can still appear in the notch or on disk. The helper running with the agent looks up the Git branch. The Notched app does not open the project folder for that lookup.
+
+**T3 Code** access is optional and read-only. When enabled, Notched can show thread titles, project names and activity while T3 Code runs, even without hooks. Turning it off clears those details and leaves independent hook records alone.
+
+Notched is not sandboxed. It does not require Accessibility, Screen Recording or Automation permissions. [Review the settings files, backups and retention rules](docs/coding-agents.md) before connecting agents.
 
 ## Uninstall
 
-1. Right-click the open notch, choose `Set Up Coding Agents…`, then `Remove Hooks`, which also deletes the saved records. Do this first: the hooks keep writing records without the app. [Already deleted it?](docs/coding-agents.md#without-the-app)
-2. In the same menu, turn off `Open at Login`, then choose `Quit Notched`.
-3. Move Notched from Applications to the Trash.
-4. Delete its data:
-
-   ```bash
-   rm -r ~/Library/"Application Support"/Notched
-   ```
-
-5. Find the backups of your hook files, and delete the ones you do not want:
-
-   ```bash
-   find ~/.claude ~/.codex ~/.cursor ~/.gemini ~/.t3 -name '*.notched-backup-*' 2>/dev/null
-   ```
+1. Right-click the open notch, choose **Set Up Coding Agents…** and select **Remove Hooks**. Removing the last hooks deletes the helper and its session records. Do this before deleting the app, since hooks can keep running without it. [Already deleted Notched?](docs/coding-agents.md#without-the-app)
+2. Turn off **Show T3 Code Threads** and **Open at Login** if enabled, then choose **Quit Notched**.
+3. Move Notched to the Trash. Review any remaining files in `~/Library/Application Support/Notched` and the `.notched-backup-*` copies beside your agent settings before deleting them.
 
 ## Build from source
 
-You need Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+For development, install Xcode 26 and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```bash
 git clone https://github.com/andrewv426/Notched.git
 cd Notched
-./Scripts/package.sh
+./Scripts/package.sh --no-install
+open .build/Notched-0.1.0.dmg
 ```
 
-This installs the app in `/Applications`, replacing any copy there. macOS does not block an app built on the same Mac. [Development](docs/development.md) covers tests and the code layout.
+See [Development](docs/development.md) for the tests and source layout, and [Architecture](docs/architecture.md) for the event and rendering model.
 
-## How it works
+## License
 
-One Swift value holds the whole state, every input is an event, and one function decides what changes. Hooks write files that Notched watches, so an agent never waits for it. [Architecture](docs/architecture.md) explains why.
-
-## Credits and license
-
-[MIT](LICENSE). Music comes through [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) by Jonas van den Berg and contributors, under the [BSD 3-Clause License](Vendor/MediaRemoteAdapter/LICENSE).
+[MIT](LICENSE). Notched includes [mediaremote-adapter](https://github.com/ungive/mediaremote-adapter) under [BSD 3-Clause](Vendor/MediaRemoteAdapter/LICENSE) and [Lobe Icons](https://github.com/lobehub/lobe-icons) under [MIT](Vendor/AgentLogos/LICENSE). The agent logos belong to their respective owners.

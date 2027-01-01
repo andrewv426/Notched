@@ -59,6 +59,7 @@ Shared/                     process-table lookups used by the app and the helper
 Packages/NotchedKit/
   Sources/NotchedCore/      every rule: countdown, phases, opening, agents, music, the Mac's status, layout geometry
   Tests/                    unit tests
+Vendor/AgentLogos/          agent icon sources and license
 Vendor/MediaRemoteAdapter/  mediaremote-adapter at a pinned commit (Scripts/vendor-mediaremote-adapter.sh)
 Scripts/                    build, test, packaging and hook scripts; each one explains itself at the top
 docs/                       this folder

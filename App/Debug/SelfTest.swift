@@ -131,6 +131,33 @@ enum SelfTest {
         // the two "keeps moving" checks only prove something about Reduce Motion where it is on
         log.append("note Reduce Motion: \(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)")
 
+        // MARK: The tour of a first launch, on a Mac without agents
+
+        check(await waitFor { state.welcome != nil } && state.welcome?.step == .hello && state.layout == .expanded,
+              "a first launch opens the notch on the tour")
+        controller.send(.pointerMoved(farAway, dragging: false))
+        controller.send(.pointerDown(farAway))
+        await pause(1)
+        check(state.welcome?.step == .hello && panel.ignoresMouseEvents,
+              "it stays open with the pointer away, and lets clicks elsewhere through")
+        if let pixels = snapshot("00-tour-hello") {
+            check(pixels.share(of: accent) > 0 && pixels.opaqueShare > expandedShare * 0.8, "the tour's first step is drawn")
+        }
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .focus && dial() != nil, "its second step has a dial to drag")
+        _ = snapshot("00-tour-focus")
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .music, "then music")
+        _ = snapshot("00-tour-music")
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .ready, "with no agent on this Mac it does not offer to connect one")
+        check(TestHost.toursFinished == 0, "and until the end it counts as not seen")
+        controller.send(.welcome(.next))
+        check(state.layout == .dormant && TestHost.toursFinished == 1, "Done closes the notch, and the tour counts as seen")
+
         // MARK: Launch
 
         check(state.layout == .dormant, "launches closed and idle")
@@ -287,16 +314,10 @@ enum SelfTest {
                     promptPreview: String? = nil, detail: String? = nil, branch: String? = nil) {
             let now = Date().timeIntervalSince1970
             let cwd = output.appendingPathComponent("projects/\(project)", isDirectory: true)
-            if let branch {
-                let git = cwd.appendingPathComponent(".git", isDirectory: true)
-                do {
-                    try FileManager.default.createDirectory(at: git, withIntermediateDirectories: true)
-                    try "ref: refs/heads/\(branch)\n".write(to: git.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
-                } catch { return check(false, "write branch fixture: \(error.localizedDescription)") }
-            }
-            let r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
+            var r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
                                 toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
                                 pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail)
+            r.branch = branch
             guard let name = AgentRecord.fileName(tool: agent, session: session),
                   let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
             do { try data.write(to: inbox.directory.appendingPathComponent(name), options: .atomic) } catch {
@@ -468,11 +489,12 @@ enum SelfTest {
         check((try? Data(contentsOf: syncInstalled)) == (try? Data(contentsOf: helper))
               && FileManager.default.isExecutableFile(atPath: syncInstalled.path),
               "helper sync replaces a stale installed helper with the app's copy")
-        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
+        func hook(_ json: String, _ agent: AgentTool = .claude, event: String? = nil,
+                  in folder: URL? = nil) -> (status: Int32, stdout: Data, seconds: Double)? {
             let p = Process()
             p.executableURL = helper
             p.arguments = ["hook", agent.rawValue] + (event.map { [$0] } ?? [])
-            p.environment = [AgentInboxPath.environmentKey: inbox.directory.path]
+            p.environment = [AgentInboxPath.environmentKey: (folder ?? inbox.directory).path]
             let input = Pipe(), out = Pipe()
             p.standardInput = input
             p.standardOutput = out
@@ -489,6 +511,13 @@ enum SelfTest {
         _ = hook(#"{"session_id":"helper-e2e","hook_event_name":"Stop"}"#)
         check(await waitFor { visible("helper-e2e")?.status == .done && visible("helper-e2e")?.project == "helper-project" },
               "the helper's Stop event shows the turn as done")
+        // an inbox no app watches, as when Notched is not running
+        let unwatched = output.appendingPathComponent("unwatched-inbox", isDirectory: true)
+        func unwatchedFiles() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: unwatched.path)) ?? [] }
+        _ = hook(#"{"session_id":"helper-end","hook_event_name":"UserPromptSubmit","prompt":"hi"}"#, in: unwatched)
+        check(unwatchedFiles() == ["claude-helper-end.json"], "the helper keeps a record while Notched is not running")
+        _ = hook(#"{"session_id":"helper-end","hook_event_name":"SessionEnd"}"#, in: unwatched)
+        check(unwatchedFiles().isEmpty, "the helper deletes the record itself when the session ends")
         let junk = hook("not json")
         check(junk?.status == 0 && junk?.stdout.isEmpty == true, "a malformed payload still exits 0 silently")
 
@@ -521,26 +550,6 @@ enum SelfTest {
         // blocks (on Notched, a lock, the network), not a slow spawn.
         check(timings.count == 30 && median < 50, "a hook costs the agent under 50 ms (median \(Int(median)) ms)")
 
-        // A folder macOS guards, such as Documents, holds whoever reads it until the user has answered.
-        let guarded = output.appendingPathComponent("guarded-inbox", isDirectory: true)
-        let now = Date().timeIntervalSince1970
-        do {
-            try FileManager.default.createDirectory(at: guarded, withIntermediateDirectories: true)
-            try JSONEncoder().encode(AgentRecord(tool: .claude, session: "guarded", cwd: output.path, status: .working,
-                                                 toolName: nil, since: now, updated: now, ended: false, pid: nil, pidStart: nil, host: nil))
-                .write(to: guarded.appendingPathComponent("claude-guarded.json"))
-        } catch { check(false, "write the guarded record: \(error.localizedDescription)") }
-        var heard: [AgentSession] = []
-        let waiting = AgentInbox(directory: guarded, readPlace: { _ in
-            Thread.sleep(forTimeInterval: 1)
-            return GitPlace(project: "late", branch: "late-answer")
-        }, send: { heard = $0 })
-        let asked = Date()
-        waiting.start()
-        check(heard.count == 1 && Date().timeIntervalSince(asked) < 0.5,
-              "a folder that keeps its reader waiting holds up neither the notch nor the agent's row")
-        check(await waitFor { heard.first?.branch == "late-answer" }, "the branch follows when the folder answers")
-
         func emptyInbox() {
             for name in (try? FileManager.default.contentsOfDirectory(atPath: inbox.directory.path)) ?? [] {
                 try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent(name))
@@ -562,9 +571,14 @@ enum SelfTest {
                                                   atomically: true, encoding: .utf8)
         } catch { check(false, "write the worktree fixture: \(error.localizedDescription)") }
         let deep = "Flotion/.worktrees/flow-all/Packages/FlotionKit"
+        // macOS would ask the user before Notched itself may read a project in Documents
         record("terminal", .working, project: deep, detail: "swift test")
+        check(await waitFor { visible("terminal")?.project == "FlotionKit" && visible("terminal")?.branch == nil },
+              "the app reads nothing from a project's folder itself")
+        let folder = output.appendingPathComponent("projects/\(deep)").path
+        _ = hook(#"{"session_id":"terminal","cwd":"\#(folder)","hook_event_name":"UserPromptSubmit"}"#)
         check(await waitFor { visible("terminal")?.project == "Flotion" && visible("terminal")?.branch == "feat/flow-all" },
-              "a session deep in a worktree is named by its repository and branch")
+              "the helper names a session deep in a worktree by its repository and branch")
         emptyInbox()
         check(await waitFor { state.agents.visible.isEmpty }, "the terminal session leaves")
 
@@ -892,6 +906,193 @@ enum SelfTest {
         check(panel.frame == moved.canvas, "a screen change moves the panel to the new canvas")
         controller.send(.screensChanged(g))
         check(panel.frame == g.canvas, "and back")
+
+        // MARK: Right-click menu
+
+        /// The menu a right click on the notch would open. It is only built, never shown.
+        func menu() -> NSMenu? {
+            NSEvent.mouseEvent(with: .rightMouseDown, location: panel.convertPoint(fromScreen: CGPoint(x: g.notch.midX, y: g.notch.midY)),
+                               modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil,
+                               eventNumber: 0, clickCount: 1, pressure: 1).flatMap { panel.contentView?.menu(for: $0) }
+        }
+        func choose(_ title: String) {
+            guard let menu = menu(), let index = menu.items.firstIndex(where: { $0.title == title && $0.isEnabled }) else {
+                return check(false, "the menu offers \(title)")
+            }
+            menu.performActionForItem(at: index)
+        }
+        controller.send(.nowPlaying(song("Menu Song")))
+        await pause(0.3)
+        check(menu()?.items.map(\.title) == ["Stop Playback", "Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
+              "the menu lists its items in order while something plays, got \(menu()?.items.map(\.title) ?? [])")
+        controller.send(.nowPlaying(nil))
+        _ = await waitFor { state.media.nowPlaying == nil }
+        await pause(0.3)
+        check(menu()?.items.map(\.title) == ["Set Up Coding Agents…", "Open at Login", "Show Welcome", "Quit Notched"],
+              "with nothing playing it has no Stop Playback, got \(menu()?.items.map(\.title) ?? [])")
+
+        // The real script from the app, against a home folder in the output directory.
+        let home = TestHost.home, manager = FileManager.default
+        let settings = home.appendingPathComponent(".claude/settings.json")
+        let hooks = home.appendingPathComponent(".codex/hooks.json")
+        let installedHelper = home.appendingPathComponent("Library/Application Support/Notched/bin/notched-agent")
+        func inHome() -> [String: Data] {
+            (manager.enumerator(atPath: home.path)?.allObjects as? [String] ?? []).reduce(into: [:]) {
+                $0[$1] = (try? Data(contentsOf: home.appendingPathComponent($1))) ?? Data()
+            }
+        }
+        /// Chooses the menu item, presses a button in the first dialog, and returns the last one.
+        func setUp(_ answer: SetupDialog.Button, dialogs: Int) async -> SetupDialog? {
+            let before = TestHost.dialogs.count
+            TestHost.answer = answer
+            choose("Set Up Coding Agents…")
+            guard await waitFor(20, { TestHost.dialogs.count == before + dialogs }) else { return nil }
+            return TestHost.dialogs.last
+        }
+        check(await setUp(.addHooks, dialogs: 1)?.title == "No Coding Agents Found" && inHome().isEmpty,
+              "with no agent in the home folder the dialog says so and nothing is written")
+
+        let byHand = Data(#"{"model":"opus","hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]}}"#.utf8)
+        for folder in [settings, hooks] {
+            try? manager.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try? byHand.write(to: settings)
+        let untouched = inHome()
+        let question = await setUp(.cancel, dialogs: 1)
+        check(question?.text.contains("• Claude Code: ~/.claude/settings.json\n• Codex: ~/.codex/hooks.json\n") == true,
+              "the dialog names the agents found and their files, got \(question?.text ?? "none")")
+        check(inHome() == untouched, "Cancel changes nothing")
+
+        // Codex's program, as far as the helper talks to it: every hook in the file, trusted or not.
+        let fake = #"""
+        #!/usr/bin/perl
+        use strict; use JSON::PP; $| = 1;
+        my ($home, %trust) = "$ENV{HOME}/.codex";
+        sub slurp { local $/; open my $f, "<", shift or return ""; <$f> }
+        while (<STDIN>) {
+          my $m = decode_json($_); my $result = {};
+          %trust = map { /^(\S+) (\S+)$/ ? ($1, $2) : () } split /\n/, slurp("$home/config.toml");
+          if ($m->{method} eq "hooks/list") {
+            print encode_json({method => "news", params => {}}), "\n";
+            my $all = decode_json(slurp("$home/hooks.json") || "{}")->{hooks} // {};
+            $result = {data => [{hooks => [map { my $e = $_; my $h = $all->{$e}[0]{hooks}[0];
+              {key => $e, command => $h->{command}, source => "user", currentHash => "hash-$e",
+               trustStatus => ($trust{$e} // "") eq "hash-$e" ? "trusted" : "untrusted"} } sort keys %$all]}]};
+          } elsif ($m->{method} eq "config/batchWrite") {
+            for my $edit (@{$m->{params}{edits}}) {
+              if ($edit->{keyPath} =~ /^hooks\.state\."(.*)"$/) { delete $trust{$1} }
+              else { $trust{$_} = $edit->{value}{$_}{trusted_hash} for keys %{$edit->{value}} }
+            }
+            open my $f, ">", "$home/config.toml"; print $f "$_ $trust{$_}\n" for sort keys %trust;
+          }
+          print encode_json({id => $m->{id}, result => $result}), "\n" if $m->{id};
+        }
+        """#
+        let trusted = home.appendingPathComponent(".codex/config.toml")
+        func trustedHooks() -> Int { (try? String(contentsOf: trusted, encoding: .utf8))?.split(separator: "\n").count ?? 0 }
+        let unasked = await setUp(.addHooks, dialogs: 2)
+        check(unasked?.title == "Hooks Added" && unasked?.text.contains("type /hooks") == true && trustedHooks() == 0,
+              "Add Hooks without Codex's program explains its trust step, got \(unasked.map { "\($0)" } ?? "none")")
+        manager.createFile(atPath: TestHost.codex.path, contents: Data(fake.utf8), attributes: [.posixPermissions: 0o755])
+        let added = await setUp(.addHooks, dialogs: 2)
+        check(added?.title == "Hooks Added" && added?.text.contains("/hooks,") == false && trustedHooks() == 9,
+              "with it, Codex trusts all nine hooks and no step is left, got \(trustedHooks()), \(added.map { "\($0)" } ?? "none")")
+        check([settings, hooks].allSatisfy { (try? String(contentsOf: $0, encoding: .utf8))?.contains("notched-agent") == true },
+              "the hooks are in both files")
+        check((try? Data(contentsOf: installedHelper)) == (try? Data(contentsOf: helper)) && manager.isExecutableFile(atPath: installedHelper.path),
+              "the installed helper is the one from this app")
+        check(await setUp(.addHooks, dialogs: 2)?.title == "Hooks Already Added", "adding them again changes nothing")
+
+        let record = home.appendingPathComponent("Library/Application Support/Notched/agents/claude-old.json")
+        try? manager.createDirectory(at: record.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("{}".utf8).write(to: record)
+        let removed = await setUp(.removeHooks, dialogs: 2)
+        check(removed?.title == "Hooks Removed" && removed?.text.contains("were deleted") == true && !manager.fileExists(atPath: record.path),
+              "Remove Hooks reports the change and deletes the saved session records")
+        func json(_ data: Data?) -> NSDictionary? { data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
+        check(trustedHooks() == 0, "and Codex forgets that it trusted them")
+        check(json(try? Data(contentsOf: settings)) == json(byHand) && !manager.fileExists(atPath: installedHelper.path),
+              "the settings are as they were by hand, and the helper is gone")
+
+        try? Data("{ not json".utf8).write(to: hooks)
+        let refused = await setUp(.addHooks, dialogs: 2)
+        check(refused?.title == "Could Not Add Hooks" && refused?.text.contains("~/.codex/hooks.json cannot be changed") == true,
+              "a broken file shows the script's error, got \(refused.map { "\($0)" } ?? "none")")
+        check(json(try? Data(contentsOf: settings)) == json(byHand), "and the other agent's file is left alone")
+
+        let login = TestHost.loginItems
+        func loginItem() -> NSMenuItem? { menu()?.items.first { $0.title == "Open at Login" } }
+        check(loginItem()?.state == .off, "Open at Login starts without a checkmark")
+        choose("Open at Login")
+        check(login.status == .on && loginItem()?.state == .on, "choosing it registers Notched and checks the item")
+        login.status = .off
+        check(loginItem()?.state == .off, "a change made in System Settings shows the next time the menu opens")
+        login.status = .on
+        check(loginItem()?.state == .on, "in both directions")
+        choose("Open at Login")
+        check(login.status == .off && loginItem()?.state == .off, "choosing it again unregisters Notched")
+        login.registered = .needsApproval
+        let shown = TestHost.dialogs.count
+        TestHost.answer = .openSettings
+        choose("Open at Login")
+        check(await waitFor { login.openedSettings == 1 } && TestHost.dialogs.dropFirst(shown).map(\.title) == ["macOS Needs Your Approval"],
+              "when macOS wants approval, a dialog leads to System Settings")
+        check(loginItem()?.state == .off, "and the item stays unchecked")
+        login.status = .unavailable
+        check(loginItem()?.isEnabled == false && loginItem()?.subtitle == "Move Notched to Applications first",
+              "on a disk image the item is greyed out and says why")
+        controller.setup.toggleOpenAtLogin()
+        check(login.status == .unavailable && TestHost.dialogs.count == shown + 1, "and nothing registers it from there")
+
+        // the same copy on a disk image, with the broken file from above still there
+        choose("Show Welcome")
+        check(await waitFor { state.welcome?.step == .move }, "Show Welcome brings the tour back, and on a disk image it asks to be moved first")
+        await pause(1)
+        _ = snapshot("20-tour-move")
+        login.status = .off
+        controller.setup.willOpen()
+        controller.send(.welcome(.skip))
+        controller.send(.welcome(.next))
+        await pause(1)
+        let length = state.focusLength.seconds
+        if let view = dial() {
+            drag(view, by: -5 * (state.activeRect.width - 40) / 40)
+            check(state.focusLength.seconds == length + 5 * 60, "the tour's dial sets the length of a focus, got \(state.focusLength.seconds / 60)")
+        } else {
+            check(false, "the tour shows its dial")
+        }
+        controller.send(.welcome(.next))
+        controller.send(.welcome(.next))
+        await pause(1)
+        check(state.welcome?.step == .agents(showingFiles: false) && state.welcome?.setup.agents == [.claude, .codex],
+              "with agents on this Mac it offers to connect exactly those")
+        _ = snapshot("20-tour-agents")
+        let short = state.activeRect.height, unconnected = inHome()
+        controller.send(.welcome(.toggleFiles))
+        await pause(1)
+        check(state.activeRect.height > short && g.canvas.contains(state.activeRect), "Details unfolds the panel to name the files")
+        _ = snapshot("20-tour-files")
+        check(inHome() == unconnected, "and nothing is written before Connect")
+        let dialogs = TestHost.dialogs.count
+        controller.send(.welcome(.next))
+        check(state.welcome?.step == .connecting, "Connect starts adding the hooks")
+        check(await waitFor(10) { TestHost.dialogs.count > dialogs } && TestHost.dialogs.last?.title == "Could Not Add Hooks"
+              && state.welcome?.step == .agents(showingFiles: false), "a broken file shows the script's error, and Connect is there to try again")
+        try? Data("{}".utf8).write(to: hooks)
+        controller.send(.welcome(.next))
+        await pause(0.5)
+        _ = snapshot("20-tour-connecting")
+        check(await waitFor(10) { if case .connected = state.welcome?.step { true } else { false } } && trustedHooks() == 9
+              && (try? String(contentsOf: settings, encoding: .utf8))?.contains("notched-agent") == true,
+              "then it adds the hooks and Codex trusts them")
+        await pause(1.2)
+        _ = snapshot("20-tour-connected")
+        controller.send(.welcome(.next))
+        await pause(1)
+        _ = snapshot("20-tour-ready")
+        check(login.status == .off, "Open at login is off until the user turns it on")
+        controller.send(.welcome(.next))
+        check(state.layout == .dormant && TestHost.toursFinished == 2, "and Done closes it again")
 
         if let problem = TestHost.savedWindowProblem() {
             check(false, problem)

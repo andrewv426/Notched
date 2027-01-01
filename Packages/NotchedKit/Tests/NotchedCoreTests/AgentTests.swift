@@ -182,6 +182,35 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(r?.promptPreview == String(repeating: "notch ", count: 18) + "notch…")
     }
 
+    @Test(arguments: [
+        (#"curl -H "Authorization: Bearer abc.def" https://x.dev"#, #"curl -H "Authorization: …" https://x.dev"#),
+        (#"AUTH='Bearer abc123' ./run"#, "AUTH='Bearer …' ./run"),
+        ("GITHUB_TOKEN=abc AWS_SECRET_ACCESS_KEY='a b' npm publish", "GITHUB_TOKEN=… AWS_SECRET_ACCESS_KEY=… npm publish"),
+        ("tool login --password hunter2 --api-key=abc -v", "tool login --password … --api-key=… -v"),
+        (#"curl -d "{\"password\":\"hunter2\",\"a\":1}" x.dev"#, #"curl -d "{\"password\":…,\"a\":1}" x.dev"#),
+        ("curl 'https://x.dev/?access_token=abc&page=2'", "curl 'https://x.dev/?access_token=…&page=2'"),
+        ("curl -u me:hunter2 x.dev", "curl -u me:… x.dev"),
+        ("psql postgres://me:hunter2@db.dev/app", "psql postgres://me:…@db.dev/app"),
+        ("use sk-example-example-example now", "use sk-… now"),
+    ])
+    func secretsNeverReachARecord(command: String, shown: String) throws {
+        let payload: [String: Any] = ["session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+                                      "tool_input": ["command": command]]
+        let input = HookInput.parse(try JSONSerialization.data(withJSONObject: payload), tool: .claude)
+        #expect(input?.toolDetail == shown)
+        #expect(event("UserPromptSubmit", prompt: command).promptPreview == shown)
+    }
+
+    @Test(arguments: [
+        "Fix the token refresh when a password is wrong",
+        "if token == nil return",
+        "add bearer authentication and a basic keyboard shortcut",
+        "open http://localhost:3000/a@b --user me && npx tsx sk-1.ts",
+    ])
+    func ordinaryTextIsLeftAlone(text: String) {
+        #expect(event("UserPromptSubmit", prompt: text).promptPreview == text)
+    }
+
     @Test func onlySafeSessionIdsBecomeFileNames() {
         #expect(AgentRecord.fileName(tool: .claude, session: "6f1c-AB_9") == "claude-6f1c-AB_9.json")
         #expect(AgentRecord.fileName(tool: .claude, session: "../../etc") == nil)
@@ -206,6 +235,11 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.since == secs(40))
         let future = AgentSession(record: record(.working, since: 200), liveness: .alive, wallNow: wall0 + 70, now: secs(100))
         #expect(future.since == secs(100))
+    }
+
+    @Test func anAbsurdTimeInARecordIsOnlyLongAgo() {
+        let s = AgentSession(record: record(.working, since: -1e300), liveness: .alive, wallNow: wall0, now: t0)
+        #expect(Int(s.since.duration(to: t0).seconds) > 0)
     }
 
     @Test func endedCountsAsExited() {
@@ -543,6 +577,73 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         let old = #"{"v":1,"tool":"claude","session":"s","status":"working","since":1,"updated":1,"ended":false}"#
         let record = try JSONDecoder().decode(AgentRecord.self, from: Data(old.utf8))
         #expect(record.parent == nil && record.name == nil)
+    }
+}
+
+@Suite final class Places {
+    private let root = FileManager.default.temporaryDirectory.appendingPathComponent("places-\(UUID().uuidString)", isDirectory: true)
+
+    deinit { try? FileManager.default.removeItem(at: root) }
+
+    @discardableResult
+    private func folder(_ path: String) throws -> String {
+        let folder = root.appendingPathComponent(path, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder.path
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        try Data(text.utf8).write(to: root.appendingPathComponent(path))
+    }
+
+    @Test func aFolderInARepositoryIsNamedByItAndItsBranch() throws {
+        let deep = try folder("Shop/Sources/Cart")
+        try folder("Shop/.git")
+        try write("ref: refs/heads/feat/cart\n", to: "Shop/.git/HEAD")
+        let place = GitPlace(of: deep)
+        #expect(place?.project == "Shop" && place?.branch == "feat/cart")
+    }
+
+    @Test func aWorktreeIsNamedByItsRepository() throws {
+        let deep = try folder("Shop/.worktrees/cart/Sources")
+        try folder("Shop/.git/worktrees/cart")
+        try write("ref: refs/heads/feat/cart\n", to: "Shop/.git/worktrees/cart/HEAD")
+        try write("gitdir: ../../.git/worktrees/cart\n", to: "Shop/.worktrees/cart/.git")
+        let place = GitPlace(of: deep)
+        #expect(place?.project == "Shop" && place?.branch == "feat/cart")
+    }
+
+    @Test func aDetachedHeadHasNoBranch() throws {
+        let shop = try folder("Shop")
+        try folder("Shop/.git")
+        try write("a41d1c6f8be053d6b1c3981d3605c1a63b0836c4\n", to: "Shop/.git/HEAD")
+        let place = GitPlace(of: shop)
+        #expect(place?.project == "Shop" && place?.branch == nil)
+    }
+
+    @Test func aFolderOutsideARepositoryIsNoPlace() throws {
+        #expect(GitPlace(of: try folder("Notes")) == nil)
+    }
+
+    @Test func onlyTheStartOfAHugeHeadIsRead() throws {
+        let shop = try folder("Shop")
+        try folder("Shop/.git")
+        try write("ref: refs/heads/main", to: "Shop/.git/HEAD")
+        // a sparse file, so it takes no disk
+        let head = try FileHandle(forWritingTo: root.appendingPathComponent("Shop/.git/HEAD"))
+        try head.truncate(atOffset: 50_000_000)
+        try head.close()
+        #expect(try #require(GitPlace(of: shop)?.branch).utf8.count <= 4096)
+    }
+
+    @Test func aRecordsRepositoryNamesItsSession() {
+        var record = AgentRecord(tool: .claude, session: "s", cwd: "/src/Shop/Sources", status: .working, toolName: nil,
+                                 since: wall0, updated: wall0, ended: false, pid: 1, pidStart: 1, host: nil)
+        #expect(AgentSession(record: record, liveness: .alive, wallNow: wall0, now: t0).project == "Sources")
+        record.project = "Shop"
+        record.branch = "main"
+        let session = AgentSession(record: record, liveness: .alive, wallNow: wall0, now: t0)
+        #expect(session.project == "Shop" && session.branch == "main")
     }
 }
 

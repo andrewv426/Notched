@@ -14,6 +14,7 @@ struct NotchView: View {
         let state = controller.state
         let rect = state.activeRect
         let isOpen = state.layout == .expanded
+        let login = controller.setup.login
         // closed, the shape swells a little under the pointer to say it can be clicked
         let swell: CGFloat = !isOpen && state.capturesPointer ? 3 : 0
         ZStack(alignment: .top) {
@@ -35,6 +36,14 @@ struct NotchView: View {
             if state.media.nowPlaying != nil {
                 Button("Stop Playback") { controller.send(.media(.stop)) }
             }
+            Button("Set Up Coding Agents…") { controller.setup.setUpAgents() }
+            Toggle(isOn: Binding(get: { login == .on }, set: { _ in controller.setup.toggleOpenAtLogin() })) {
+                Text("Open at Login")
+                if login == .unavailable { Text("Move Notched to Applications first") }
+            }
+            .disabled(login == .unavailable)
+            // its dial cannot set a length while a timer runs
+            Button("Show Welcome") { controller.showWelcome() }.disabled(state.countdown.isActive)
             Button("Quit Notched") { NSApp.terminate(nil) }
         }
     }
@@ -91,8 +100,18 @@ struct NotchView: View {
                 }
             }
         case .expanded:
-            ExpandedPanel(state: state, artwork: controller.artwork, send: controller.send)
-                .frame(width: size.width, height: size.height)
+            ZStack {
+                if let welcome = state.welcome {
+                    WelcomePanel(welcome: welcome, state: state, setup: controller.setup) { controller.send(.welcome($0)) } setLength: {
+                        controller.send(.setLength(minutes: $0))
+                    }
+                    .transition(.blurReplace)
+                } else {
+                    ExpandedPanel(state: state, artwork: controller.artwork, send: controller.send).transition(.blurReplace)
+                }
+            }
+            .animation(Motion.swap, value: state.welcome == nil)
+            .frame(width: size.width, height: size.height)
         }
     }
 

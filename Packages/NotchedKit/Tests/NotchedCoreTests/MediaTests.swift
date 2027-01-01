@@ -362,4 +362,18 @@ private func playing(_ n: NowPlaying = track()) -> NotchState {
         let ticking = NowPlaying(payload: playingAtRateZero, playerName: "Fixture", artwork: nil, wallNow: wallNow, now: t0)
         #expect(ticking.position(at: secs(1)) > ticking.position(at: t0))
     }
+
+    /// A web page chooses these numbers through the browser's Media Session API.
+    @Test(arguments: [
+        #""durationMicros":1e300,"elapsedTimeMicros":1e300"#,
+        #""elapsedTimeMicros":30000000,"timestampEpochMicros":-1e300"#,
+        #""elapsedTimeMicros":1e15,"playbackRate":1e300"#,
+    ])
+    func absurdNumbersFromAPageAreHarmless(numbers: String) throws {
+        var stream = AdapterStream()
+        let line = #"{"type":"data","diff":false,"payload":{"bundleIdentifier":"b","playing":true,"title":"T",\#(numbers)}}"#
+        let p = try #require(try stream.feed(line))
+        let n = NowPlaying(payload: p, playerName: "B", artwork: nil, wallNow: 1_795_478_401, now: t0)
+        #expect(Int(n.position(at: secs(3600)).seconds) >= 0)
+    }
 }

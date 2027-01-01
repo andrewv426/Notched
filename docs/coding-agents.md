@@ -15,7 +15,7 @@ Notched learns what each agent is doing from the agent's own hooks. Each agent r
 
 Right-click the open notch and choose `Set Up Coding Agents…`, then `Add Hooks`. `Remove Hooks` in the same dialog takes them out again and deletes the saved session records.
 
-Codex runs a new hook only after you have reviewed it. Start `codex`, type `/hooks`, and trust the Notched entries. The ChatGPT app and T3 Code then run them too.
+On first launch you can also choose **Connect** during the tour. Both options ask Codex’s app server to trust only the exact Notched hook commands in your user settings. Codex records this in `~/.codex/config.toml`. If automatic setup is unavailable, start `codex`, type `/hooks` and trust the Notched entries. Restart agents that were already running.
 
 ### From a terminal
 
@@ -33,14 +33,14 @@ Scripts/agent-hooks.sh uninstall   # remove exactly those hooks; with the last o
 
 ### What changes in your files
 
-- Only entries that run `Notched/bin/notched-agent` are added or removed. Every other key and hook is kept.
-- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`, with `-2` and so on added if that name is taken. Then it is rewritten with two-space indentation.
-- If one of the files cannot be read as JSON, none of them is changed.
+- Setup matches the generated command for each agent and event. Custom commands that mention the helper path are preserved.
+- A file that changes is first copied beside itself as `<file>.notched-backup-<time>`, with `-2` and so on added if that name is taken. Hook files are written as JSON with two-space indentation. Backups can contain sensitive settings.
+- If a hook file cannot be parsed or a required backup fails, setup stops before changing settings.
 - Running `install` twice changes nothing.
 - Each hook has a time limit of 5 seconds or less and always exits 0. If the helper is missing, the hook does nothing.
 - When Notched starts, it replaces an installed helper that differs from its own copy. It never installs one from scratch.
 
-If you installed the hooks before subagents were listed, run `install` again with the new app, and trust the two new Codex hooks in `/hooks`. Until then subagents show as before.
+If you installed the hooks before subagents were listed, run `install` again with the new app, and follow any prompt about Codex trust. Until then subagents show as before.
 
 ### Without the app
 
@@ -95,10 +95,10 @@ They come from what each agent's hooks report:
 
 ## T3 Code
 
-T3 Code runs the real agents, so their hooks work there. Hooks do not say which agent a chat started, so Notched also reads that from T3 Code's own database, `~/.t3/userdata/statev2.sqlite`.
+Agent hooks work in T3 Code without database access. To group delegated work under the chat that started it, right-click the open notch, choose **Show T3 Code Threads** and confirm. This is off by default, even after Connect. Turning it off clears the thread details and stops further reads. Removing hooks and turning off thread access are separate actions.
 
 - A chat lists every agent it started, by title, as T3 Code's Lineage panel does, finished ones included.
-- The database is opened read-only, and only while T3 Code runs. Notched reads chat titles, project folders, agent session IDs, statuses and times, and `server-runtime.json` beside the database to see whether T3 Code runs. It does this with or without the hooks.
+- When enabled, Notched opens `~/.t3/userdata/statev2.sqlite` read-only while T3 Code runs. Notched reads chat titles, project folders, agent session IDs, statuses and times, and `server-runtime.json` beside the database to see whether T3 Code runs. An active delegation can appear even when no hook is installed.
 - Subagents that Antigravity starts itself are left to its hooks.
 - If a T3 Code update changes the database, agents are listed from their hooks alone.
 
@@ -111,6 +111,7 @@ Each hook runs `notched-agent`, which writes one JSON file per session and per s
 | `v` | the format's version |
 | `tool`, `session`, `parent` | the agent, its session ID, and the parent session of a subagent |
 | `cwd` | the full path of the folder the agent works in |
+| `project`, `branch` | the repository and branch when the helper can read them |
 | `status`, `since`, `updated`, `ended` | the status, when it began, the last report, and whether the session ended |
 | `toolName` | the tool it last used, such as `Bash` |
 | `pid`, `pidStart`, `host` | the agent's process, when it started, and the bundle ID of the app it runs in |

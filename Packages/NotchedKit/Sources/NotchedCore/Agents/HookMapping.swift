@@ -149,12 +149,30 @@ extension HookInput {
     }
 
     private static func preview(_ text: String) -> String? {
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty else { return nil }
+        // a pasted file can be long, and the agent waits for this
+        line = redacted(String(line.prefix(1000)))
         let prefix = line.prefix(119)
         if line.count <= 120 { return line }
         let end = prefix.lastIndex(of: " ") ?? prefix.endIndex
         return String(prefix[..<end]) + "…"
+    }
+
+    /// The text with "…" for what looks like a password or a key. It goes into a file and shows in the
+    /// notch, so a secret in a command should be in neither. Only common shapes are known.
+    private static func redacted(_ text: String) -> String {
+        text
+            //Authorization: Bearer abc, and a bearer token on its own
+            .replacing(/(?i)(authorization\\?["']?\s*[:=]\s*\\?["']?)(?:\w+\s+)?[^\s"'\\]+/) { "\($0.1)…" }
+            .replacing(/(?i)\b(bearer\s+)(?=\S*\d)[^\s"'\\]+/) { "\($0.1)…" }
+            //API_TOKEN=abc, "password": "abc", --api-key abc
+            .replacing(/(?i)((?:token|secret|passw(?:or)?d|passphrase|apikey|[_-]key)\\?["']?\s*[:=]\s*|--[\w-]*(?:token|secret|password|key)\s+(?!-))(?:\\?"[^"]*"?|\\?'[^']*'?|[^\s"'=&;][^\s"'&;]*)/) { "\($0.1)…" }
+            //curl -u me:abc, postgres://me:abc@host
+            .replacing(/(\s(?:-u|--user)\s+[^\s:]+:)[^\s"']+/) { "\($0.1)…" }
+            .replacing(/(:\/\/[^\s\/:@]*:)[^\s\/@]+@/) { "\($0.1)…@" }
+            //keys that start with a known prefix
+            .replacing(/\b(sk-|gh[opsu]_|github_pat_|glpat-|xox[abprs]-|AKIA|AIza|eyJ)[\w.-]{16,}/) { "\($0.1)…" }
     }
 
     private static func claude(_ name: String, tool: String?, notification: String?) -> HookEvent? {

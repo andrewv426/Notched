@@ -13,9 +13,22 @@ settings:
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "-"
     DEVELOPMENT_TEAM: ""
-    ENABLE_HARDENED_RUNTIME: NO
+    ENABLE_HARDENED_RUNTIME: YES
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+  configs:
+    # Debug runs hardened too, so the self-test covers what ships. Xcode drops the setting above for an
+    # ad-hoc Debug build, and a hardened app cannot load Xcode's separate debug library.
+    Debug:
+      OTHER_CODE_SIGN_FLAGS: "--options runtime"
+      ENABLE_DEBUG_DYLIB: NO
+    # What strangers download; Scripts/release-check.sh refuses a build that breaks any of this.
+    Release:
+      ARCHS: arm64
+      # Otherwise Xcode adds get-task-allow, which lets other processes attach to the app.
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+      # Strips the debug map, which holds the full path of every source file. The dSYMs keep it.
+      DEPLOYMENT_POSTPROCESSING: YES
 packages:
   NotchedKit:
     path: Packages/NotchedKit
@@ -28,6 +41,9 @@ targets:
       - Shared
       # Run by /usr/bin/perl with the framework below; see App/Media/AdapterSource.swift.
       - path: Vendor/MediaRemoteAdapter/bin/mediaremote-adapter.pl
+        buildPhase: resources
+      # Run by "Set Up Coding Agents…"; see App/Setup/SetupMenu.swift.
+      - path: Scripts/agent-hooks.sh
         buildPhase: resources
     dependencies:
       - package: NotchedKit
@@ -44,6 +60,31 @@ targets:
         copy:
           destination: wrapper
           subpath: Contents/Helpers
+    # Written from the licenses in the repository on every build, so the copies cannot fall behind.
+    postBuildScripts:
+      - name: Bundle licenses
+        inputFiles:
+          - $(SRCROOT)/LICENSE
+          - $(SRCROOT)/Vendor/MediaRemoteAdapter/UPSTREAM
+          - $(SRCROOT)/Vendor/MediaRemoteAdapter/LICENSE
+          - $(SRCROOT)/Vendor/AgentLogos/UPSTREAM
+          - $(SRCROOT)/Vendor/AgentLogos/LICENSE
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/LICENSE.txt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/ThirdPartyNotices.txt
+        script: |
+          set -e
+          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
+          {
+            printf 'Notched includes mediaremote-adapter, unchanged, from this repository and commit:\n'
+            cat "$SCRIPT_INPUT_FILE_1"
+            printf '\n'
+            cat "$SCRIPT_INPUT_FILE_2"
+            printf '\nThe logos of the coding agents come from this icon set:\n'
+            cat "$SCRIPT_INPUT_FILE_3"
+            printf '\n'
+            cat "$SCRIPT_INPUT_FILE_4"
+          } >"$SCRIPT_OUTPUT_FILE_1"
     settings:
       base:
         # UNUserNotificationCenter needs a bundle identifier.

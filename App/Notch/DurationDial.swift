@@ -14,25 +14,22 @@ struct DurationDial: View {
     /// The distance between two minutes.
     static let pitch: CGFloat = 7
 
-    /// How far the finger has the tape while it is on it, before the detents. Nil: at rest on `minutes`.
-    @State private var travel: Double?
+    @State private var finger = TapeFinger()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Where the tape is, between minutes while a finger is on it.
-    private var position: Double? { travel.map(TapeDetent.position) }
-
     var body: some View {
-        Tape(position: position ?? Double(minutes), range: range)
+        let position = finger.position ?? Double(minutes)
+        Tape(position: position, range: range)
             // A preset or a settling finger glides; a moving finger is followed exactly.
-            .animation(position == nil && !reduceMotion ? Motion.swap : nil, value: position ?? Double(minutes))
+            .animation(finger.position == nil && !reduceMotion ? Motion.swap : nil, value: position)
             .mask {
                 LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.2),
                                        .init(color: .black, location: 0.8), .init(color: .clear, location: 1)],
                                startPoint: .leading, endPoint: .trailing)
             }
-            .overlay(DialInput(moved: move, ended: { travel = nil }, clicked: { set(minutes + $0) }))
+            .overlay(DialInput(moved: move, ended: { finger.lift() }, clicked: { set(minutes + $0) }))
             // set from elsewhere, such as a preset
-            .onChange(of: minutes) { if let position, Int(position.rounded()) != minutes { travel = nil } }
+            .onChange(of: minutes) { finger.follow(minutes) }
             .frame(height: Self.height)
             .help("Drag or scroll to set the length")
             .accessibilityElement()
@@ -41,13 +38,33 @@ struct DurationDial: View {
             .accessibilityAdjustableAction { set(minutes + ($0 == .increment ? 1 : -1)) }
     }
 
-    /// Slides the finger by `points`; to the left is longer.
     private func move(_ points: CGFloat) {
-        let ends = (TapeDetent.travel(position: Double(range.lowerBound)), TapeDetent.travel(position: Double(range.upperBound)))
-        let next = min(max((travel ?? TapeDetent.travel(position: Double(minutes))) - points / Self.pitch, ends.0), ends.1)
-        travel = next
-        let under = Int(TapeDetent.position(travel: next).rounded())
+        let under = finger.move(points, pitch: Self.pitch, from: minutes, in: range)
         if under != minutes { set(under) }
+    }
+}
+
+/// A finger on a tape of minutes.
+struct TapeFinger {
+    /// How far it has the tape, before the detents. Nil: the tape rests.
+    private var travel: Double?
+
+    /// Where the tape is, between minutes while the finger is on it.
+    var position: Double? { travel.map(TapeDetent.position) }
+
+    /// Slides it by `points`; to the left is longer. Returns the minute that is now under the notch.
+    mutating func move(_ points: CGFloat, pitch: CGFloat, from minutes: Int, in range: ClosedRange<Int>) -> Int {
+        let ends = (TapeDetent.travel(position: Double(range.lowerBound)), TapeDetent.travel(position: Double(range.upperBound)))
+        let next = min(max((travel ?? TapeDetent.travel(position: Double(minutes))) - points / pitch, ends.0), ends.1)
+        travel = next
+        return Int(TapeDetent.position(travel: next).rounded())
+    }
+
+    mutating func lift() { travel = nil }
+
+    /// Lets go when the length was set from elsewhere.
+    mutating func follow(_ minutes: Int) {
+        if let position, Int(position.rounded()) != minutes { travel = nil }
     }
 }
 
@@ -86,7 +103,7 @@ private struct Tape: View, Animatable {
 }
 
 /// SwiftUI has no scroll-wheel gesture, so one AppKit view takes both the scroll and the drag.
-private struct DialInput: NSViewRepresentable {
+struct DialInput: NSViewRepresentable {
     let moved: (CGFloat) -> Void
     let ended: () -> Void
     let clicked: (Int) -> Void

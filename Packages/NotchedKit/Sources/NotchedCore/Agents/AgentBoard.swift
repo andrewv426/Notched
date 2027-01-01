@@ -34,13 +34,12 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     let liveness: Liveness
 
     /// Converts wall-clock seconds to instants on this process's clock, so the domain keeps one clock.
-    /// A time in the future (a clock change) is clamped to `now`.
-    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant, project: String? = nil,
-                branch: String? = nil) {
-        func instant(_ wall: Double) -> Instant { now.advanced(by: .seconds(-max(0, wallNow - wall))) }
+    /// A time in the future (a clock change) is clamped to `now`, and one too long ago to convert to 1e10 seconds.
+    public init(record: AgentRecord, liveness: Liveness, wallNow: Double, now: Instant) {
+        func instant(_ wall: Double) -> Instant { now.advanced(by: .seconds(-min(max(0, wallNow - wall), 1e10))) }
         id = AgentSessionID(tool: record.tool, session: record.session)
-        self.project = project ?? record.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? record.session
-        self.branch = branch
+        project = record.project ?? record.cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? record.session
+        branch = record.branch
         promptPreview = record.promptPreview
         toolDetail = record.toolDetail
         status = record.status
