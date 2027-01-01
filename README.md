@@ -1,32 +1,39 @@
 <p align="center">
-  <img src="docs/icon.png" width="112" alt="">
+  <img src="docs/icon.png" width="128" alt="">
 </p>
 <h1 align="center">Notched</h1>
 <p align="center">
-  Your Mac's notch shows when a coding agent finishes a task or needs your input.
+  Your coding agent works. You do something else.<br>
+  The notch on your Mac shows when it finishes or needs you.
 </p>
 <p align="center">
   <strong><a href="https://github.com/andrewv426/Notched/releases/latest">Download for macOS</a></strong><br>
   <sub>Free and open source for Apple silicon Macs running macOS 26 or later</sub>
 </p>
 
-You ask Claude Code to fix a bug in `checkout-api`. Customers get a second receipt when Stripe retries a webhook. While Claude works, you switch to a code review.
+## How it works
+
+Say you ask Claude Code to fix a bug in `checkout-api`. That takes a few minutes, so you switch to a code review.
+
+While you read, an orange key appears in the notch.
 
 <p align="center">
   <img src="docs/images/closed.png" width="484" alt="The notch shows a spinner and 2 on the left, an orange key and 1 on the right">
 </p>
 
-Two agents are still working. The orange key means one needs permission. Click the notch to see which one.
+The orange 1 means one agent needs your permission. The white 2 means two others are still working. Click the notch to see who is asking.
 
 <p align="center">
   <img src="docs/images/agents.png" width="440" alt="Claude Code is waiting to run npm run test:webhooks in checkout-api. Two other tasks are still running.">
 </p>
 
-Claude wants to run the webhook tests. Click **Open** to return to the app where you started Claude. Approve or decline the command there.
+Claude wants to run the webhook tests. Click **Open** to bring the app running Claude to the front. You approve or decline the command there. Notched can't approve the command for you.
 
-You can also finish your review first. Move the pointer away and the notch closes without clearing the alert.
+If you want to finish the review first, move the pointer away. The notch closes and the request stays in the list.
 
-When Claude finishes, click its row under **Completed** to follow up in the same app.
+When Claude is done, its row moves to **Completed**. Click the row to go back to the same app and read the result.
+
+Claude Code and Codex can show permission requests. Cursor and Antigravity don't report them, so a waiting agent there looks like it is still working. [See what each agent can show](docs/coding-agents.md#what-each-agent-can-show).
 
 ## Install Notched
 
@@ -52,26 +59,28 @@ You should see `Notched-0.1.0.dmg: OK`. If the check fails, discard the download
 
 ## Connect your agents
 
-The tour looks for [Claude Code, Codex, Cursor and Antigravity](docs/coding-agents.md#what-each-agent-can-show). Choose **Details** to see which settings files would change.
+The tour looks for Claude Code, Codex, Cursor and Antigravity on your Mac. Choose **Details** to see which settings files would change.
 
-- **Connect** adds hooks to every agent it finds. A hook is a command the agent runs when its status changes. It tells a small helper to update a file on your Mac. Notched watches that folder for changes.
-- **Not now** skips setup. To connect later, right-click the open notch and choose **Set Up Coding Agents…**.
+- **Connect** adds hooks to every agent it finds. A hook is a command the agent runs when its status changes. Here it runs a small helper that saves the new status to a file on your Mac. Notched reads that file.
+- **Not now** skips this step. To connect later, right-click the open notch and choose **Set Up Coding Agents…**.
 
-After connecting, restart any agents you had open. If the tour asks you to finish setup in Codex, type `/hooks` there and trust the Notched entries.
+Setup [backs up each settings file](docs/coding-agents.md#what-changes-in-your-files) before changing it. It also asks Codex to trust the Notched hooks. If the tour says to finish that in Codex, type `/hooks` there and trust the Notched entries.
 
-If an agent delegates work, click the count beside its name to [see its subagents](docs/coding-agents.md#subagents).
+Restart any agents that were already open.
+
+If an agent hands work to subagents, a count appears beside its name. Click the count to [see them](docs/coding-agents.md#subagents).
 
 ## Timer, music and system stats
 
-These work without agent hooks.
+You can use these without connecting an agent.
 
 <p align="center">
   <img src="docs/images/timer-tape.gif" width="520" alt="The scale pauses briefly at 25 as you drag the timer from 20 to 30 minutes">
 </p>
 
-- Set a [timer](docs/guide.md#the-timer) by dragging the scale. The countdown stays visible when the notch closes.
-- Use [Music](docs/guide.md#music) to pause or skip tracks in Spotify or Apple Music.
-- Open [Status](docs/guide.md#status) to see which apps use the most CPU, memory or power.
+- **Timer.** Drag the scale to set the minutes. The countdown stays visible when the notch closes. [More about the timer](docs/guide.md#the-timer).
+- **Music.** Pause or skip what is playing in Spotify, Apple Music or a browser tab. [More about music](docs/guide.md#music).
+- **Status.** See which apps use the most CPU, memory or power. [More about status](docs/guide.md#status).
 
 ## Privacy
 
