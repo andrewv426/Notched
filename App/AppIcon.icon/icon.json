@@ -22,8 +22,8 @@
     {
       "layers": [
         {
-          "image-name": "N.svg",
-          "name": "N",
+          "image-name": "script-n.svg",
+          "name": "n",
           "glass": false,
           "fill-specializations": [
             {

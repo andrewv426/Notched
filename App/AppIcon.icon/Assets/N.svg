@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <path fill="#0F0F0F" d="
-    M224 760 V192 H376 L656 600 V192 H728
-    V232 Q728 264 760 264 H800
-    V832 H648 L368 424 V832 H296
-    V792 Q296 760 264 760 Z"/>
-</svg>
