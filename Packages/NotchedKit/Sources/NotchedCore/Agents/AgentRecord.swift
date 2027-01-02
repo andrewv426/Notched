@@ -49,6 +49,30 @@ public enum AgentStatus: String, Codable, Hashable, Sendable {
     public var isFinished: Bool { self == .done || self == .failed }
 }
 
+/// A question an agent put to the user, with the answers it suggests.
+public struct AgentQuestion: Codable, Equatable, Sendable {
+    public struct Choice: Codable, Equatable, Sendable {
+        public let label: String
+        public let detail: String?
+
+        public init(label: String, detail: String? = nil) {
+            self.label = label
+            self.detail = detail
+        }
+    }
+
+    public let text: String
+    public let choices: [Choice]
+    /// More than one choice may be given.
+    public let takesSeveral: Bool
+
+    public init(text: String, choices: [Choice] = [], takesSeveral: Bool = false) {
+        self.text = text
+        self.choices = choices
+        self.takesSeveral = takesSeveral
+    }
+}
+
 /// One session's file in the inbox, written by `notched-agent` and read by the app. It crosses
 /// processes, so its times are wall-clock seconds since 1970; `AgentSession` converts them at the
 /// boundary.
@@ -78,6 +102,11 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public var host: String?
     public var promptPreview: String?
     public var toolDetail: String?
+    /// What the status is about, in the agent's own words: the question, the plan, what a command is
+    /// for, or what a finished turn came to. Nil where its hooks do not say.
+    public var brief: String?
+    /// What the agent asks, in order.
+    public var questions: [AgentQuestion]?
     /// The session that started this one, for a subagent. Only ever set from what a hook reported.
     public var parent: String?
     /// What a subagent is called: its type or its task, where the agent says.
@@ -88,7 +117,7 @@ public struct AgentRecord: Codable, Equatable, Sendable {
     public init(tool: AgentTool, session: String, cwd: String?, status: AgentStatus, toolName: String?,
                 since: Double, updated: Double, ended: Bool, pid: Int32?, pidStart: Double?, host: String?,
                 promptPreview: String? = nil, toolDetail: String? = nil, parent: String? = nil, name: String? = nil,
-                replyToken: String? = nil) {
+                replyToken: String? = nil, brief: String? = nil, questions: [AgentQuestion]? = nil) {
         v = Self.version
         self.tool = tool
         self.session = session
@@ -106,6 +135,8 @@ public struct AgentRecord: Codable, Equatable, Sendable {
         self.parent = parent
         self.name = name
         self.replyToken = replyToken
+        self.brief = brief
+        self.questions = questions
     }
 
     /// `<tool>-<session>.json`. Nil for a session id that is not a safe file name, so a hook can never

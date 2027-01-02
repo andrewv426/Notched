@@ -211,6 +211,46 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(event("UserPromptSubmit", prompt: text).promptPreview == text)
     }
 
+    @Test(arguments: [
+        ("Fixed the retry loop.\n\nDetails follow.", "Fixed the retry loop."),
+        ("## Summary\n\n**Fixed** the `retry` loop in [Retry.swift](/a/Retry.swift:4).", "Fixed the retry loop in Retry.swift."),
+        ("```\nlet a = 1\n```\n![shot](a.png)\n| a | b |\n- Added a test", "Added a test"),
+        ("# Done", "Done"),
+        ("Set API_TOKEN=abc123 in CI", "Set API_TOKEN=… in CI"),
+    ])
+    func aFinishedTurnSaysWhatItCameTo(message: String, shown: String) throws {
+        for tool in [AgentTool.claude, .codex] {
+            let payload = ["session_id": "s1", "hook_event_name": "Stop", "last_assistant_message": message]
+            #expect(HookInput.parse(try JSONSerialization.data(withJSONObject: payload), tool: tool)?.brief == shown)
+        }
+    }
+
+    @Test func aQuestionAPlanAndACommandSayWhatTheyAreAbout() {
+        func parsed(_ event: String, _ tool: String, _ input: String) -> HookInput? {
+            HookInput.parse(Data(#"{"session_id":"s1","hook_event_name":"\#(event)","tool_name":"\#(tool)","tool_input":\#(input)}"#.utf8), tool: .claude)
+        }
+        let question = parsed("PreToolUse", "AskUserQuestion", #"{"questions":[{"question":"Which one?","multiSelect":true,"options":[{"label":"A","description":"The first"},{"label":"B"}]}]}"#)
+        #expect(question?.brief == "Which one?")
+        #expect(question?.questions == [AgentQuestion(text: "Which one?", choices: [.init(label: "A", detail: "The first"), .init(label: "B")],
+                                                      takesSeveral: true)])
+        #expect(parsed("PreToolUse", "ExitPlanMode", ##"{"plan":"# Refactor auth\n\n1. Extract the client"}"##)?.brief
+                == "Refactor auth: Extract the client")
+        let command = parsed("PermissionRequest", "Bash", #"{"command":"git push","description":"Publish the branch"}"#)
+        #expect(command?.brief == "Publish the branch" && command?.toolDetail == "git push")
+    }
+
+    @Test func aNotificationDoesNotForgetTheQuestion() {
+        let asked = HookInput(sessionID: "s1", event: .question("AskUserQuestion"), brief: "Which one?",
+                              questions: [AgentQuestion(text: "Which one?")])
+        var r = run([asked])
+        r?.replyToken = "tok"
+        let context = HookContext(tool: .claude, pid: nil, pidStart: nil, host: nil)
+        let notified = HookMapping.next(HookInput(sessionID: "s1", event: .question(nil)), previous: r, context: context, wallNow: wall0 + 9)
+        #expect(notified?.brief == "Which one?" && notified?.questions?.count == 1 && notified?.replyToken == "tok")
+        let after = HookMapping.next(HookInput(sessionID: "s1", event: .toolFinished("AskUserQuestion")), previous: r, context: context, wallNow: wall0 + 9)
+        #expect(after?.brief == nil && after?.questions == nil && after?.replyToken == nil)
+    }
+
     @Test func onlySafeSessionIdsBecomeFileNames() {
         #expect(AgentRecord.fileName(tool: .claude, session: "6f1c-AB_9") == "claude-6f1c-AB_9.json")
         #expect(AgentRecord.fileName(tool: .claude, session: "../../etc") == nil)
@@ -811,7 +851,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(line.last == 0x0A)
         #expect(AgentReplyWire.parseRegistration(Data(line.dropLast())) == reg)
 
-        let decisions: [AgentReplyDecision] = [.allow, .deny(nil), .deny("not now"), .answer("use v2"), .passthrough]
+        let decisions: [AgentReplyDecision] = [.allow, .deny(nil), .deny("not now"), .answer(["use v2"]), .passthrough]
         for decision in decisions {
             let encoded = AgentReplyWire.decisionLine(decision)
             #expect(encoded.last == 0x0A)
@@ -853,7 +893,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(qAllow?["permissionDecision"] as? String == "allow")
         #expect(qAllow?["updatedInput"] as? [String: String] == ["plan": "Use v2"], "Claude Code ignores an allowed plan without its input")
 
-        let qAnswer = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer("option B"), payload: payload))?["hookSpecificOutput"] as? [String: Any]
+        let qAnswer = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer(["option B"]), payload: payload))?["hookSpecificOutput"] as? [String: Any]
         #expect(qAnswer?["permissionDecision"] as? String == "deny")
         #expect(qAnswer?["permissionDecisionReason"] as? String == "The user answered directly: option B")
     }
@@ -869,7 +909,7 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(AgentPrompt.plan.decision(typed: " ") == nil)
         #expect(AgentPrompt.plan.decision(typed: "keep v1") == .deny("keep v1"))
         #expect(AgentPrompt.question.decision(typed: "") == nil)
-        #expect(AgentPrompt.question.decision(typed: "postgres") == .answer("postgres"))
+        #expect(AgentPrompt.question.decision(typed: "postgres") == .answer(["postgres"]))
     }
 
     @Test func composerPreservesDraftAndHandlesSendAndError() {
@@ -890,12 +930,13 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.agents.composer?.text == "pick postgres")
 
         // whitespace-only answers are ignored
-        s.reduce(.agentReplySend(id("a"), .answer("   ")), at: secs(7))
+        s.reduce(.agentReplySubmit("   "), at: secs(7))
+        s.reduce(.agentReplyTextChanged("pick postgres"), at: secs(7))
         #expect(s.agents.replyRequest == nil)
 
-        s.reduce(.agentReplySend(id("a"), .answer("pick postgres")), at: secs(8))
+        s.reduce(.agentReplySend(id("a"), .answer(["pick postgres"])), at: secs(8))
         let reqID = s.agents.replyRequest?.id
-        #expect(reqID == 1 && s.agents.replyRequest?.decision == .answer("pick postgres"))
+        #expect(reqID == 1 && s.agents.replyRequest?.decision == .answer(["pick postgres"]))
         #expect(s.agents.isSending(item) && s.agents.composer?.isSending == true)
 
         // error keeps composer open and clears sending
@@ -904,13 +945,54 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.agents.composer?.isSending == false && s.agents.composer?.error == "Prompt already closed")
 
         // retry succeeds, clears composer and draft
-        s.reduce(.agentReplySend(id("a"), .answer("pick postgres")), at: secs(10))
+        s.reduce(.agentReplySend(id("a"), .answer(["pick postgres"])), at: secs(10))
         #expect(s.agents.replyRequest?.id == 2)
         s.reduce(.agentReplyResult(2, error: nil), at: secs(11))
         #expect(s.agents.composer == nil && !s.acceptsKeyInput)
 
         s.reduce(.agentReplyBegin(id("a")), at: secs(12))
         #expect(s.agents.composer == nil, "an answered question takes no second answer")
+    }
+
+    @Test func severalQuestionsAreAnsweredOneByOneAndSentTogether() {
+        let asked = [AgentQuestion(text: "Which database?", choices: [.init(label: "Postgres"), .init(label: "SQLite")]),
+                     AgentQuestion(text: "Which region?")]
+        let record = AgentRecord(tool: .claude, session: "a", cwd: "/r", status: .question, toolName: "AskUserQuestion",
+                                 since: wall0 + 1, updated: wall0 + 1, ended: false, pid: 1, pidStart: 1, host: nil,
+                                 replyToken: "tok", brief: "Which database?", questions: asked)
+        let item = AgentSession(record: record, liveness: .alive, wallNow: wall0 + 1, now: secs(1))
+        var s = launched()
+        s.reduce(.agents([item]), at: secs(1))
+        s.reduce(.pointerDown(onNotch), at: secs(2))
+        #expect(item.summary == "Which database?")
+        let closed = s.activeRect.height
+        s.reduce(.agentReplyBegin(id("a")), at: secs(3))
+        #expect(item.question(at: s.agents.composer) == asked[0])
+        #expect(s.activeRect.height >= closed + 2 * AgentListMetrics.choice && geometry.canvas.contains(s.activeRect))
+
+        s.reduce(.agentReplySubmit("Postgres"), at: secs(4))
+        #expect(s.agents.replyRequest == nil && item.question(at: s.agents.composer) == asked[1])
+        #expect(s.agents.composer?.text == "")
+        s.reduce(.agentReplySubmit("eu-west"), at: secs(5))
+        #expect(s.agents.replyRequest?.decision == .answer(["Postgres", "eu-west"]))
+
+        // a failed send can be tried again with the same answer
+        s.reduce(.agentReplyResult(1, error: "No"), at: secs(6))
+        #expect(s.agents.composer?.text == "eu-west")
+        s.reduce(.agentReplySubmit("eu-west"), at: secs(7))
+        #expect(s.agents.replyRequest?.decision == .answer(["Postgres", "eu-west"]))
+    }
+
+    @Test func answersGoBackAsTheQuestionsOwnAnswers() {
+        let payload = Data(#"{"tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which database?"},{"question":"Which region?"}]}}"#.utf8)
+        func output(_ answers: [String]) -> [String: Any]? {
+            json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer(answers), payload: payload))?["hookSpecificOutput"] as? [String: Any]
+        }
+        let all = output(["Postgres", "eu-west"]), input = all?["updatedInput"] as? [String: Any]
+        #expect(all?["permissionDecision"] as? String == "allow")
+        #expect(input?["answers"] as? [String: String] == ["Which database?": "Postgres", "Which region?": "eu-west"])
+        #expect((input?["questions"] as? [Any])?.count == 2)
+        #expect(output(["Postgres"])?["permissionDecision"] as? String == "deny", "one answer for two questions is told in words")
     }
 
     @Test func anAnsweredPromptStopsAskingUntilTheNextOne() {

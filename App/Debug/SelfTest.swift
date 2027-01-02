@@ -312,13 +312,13 @@ enum SelfTest {
         func record(_ session: String, _ status: AgentStatus, project: String, tool: String? = "Bash",
                     agent: AgentTool = .claude, host: String = "com.apple.Terminal", process: AgentProcess.Info? = me,
                     promptPreview: String? = nil, detail: String? = nil, branch: String? = nil,
-                    replyToken: String? = nil) {
+                    replyToken: String? = nil, brief: String? = nil, questions: [AgentQuestion]? = nil) {
             let now = Date().timeIntervalSince1970
             let cwd = output.appendingPathComponent("projects/\(project)", isDirectory: true)
             var r = AgentRecord(tool: agent, session: session, cwd: cwd.path, status: status,
                                 toolName: tool, since: now, updated: now, ended: false, pid: process?.pid,
                                 pidStart: process?.start, host: host, promptPreview: promptPreview, toolDetail: detail,
-                                replyToken: replyToken)
+                                replyToken: replyToken, brief: brief, questions: questions)
             r.branch = branch
             guard let name = AgentRecord.fileName(tool: agent, session: session),
                   let data = try? JSONEncoder().encode(r) else { return check(false, "encode \(session)") }
@@ -435,11 +435,22 @@ enum SelfTest {
         }
         check(await waitFor { parentEntry()?.subagents.isEmpty == true }, "subagents whose files are gone leave")
 
+        let retries = [
+            AgentQuestion(text: "How should failed Stripe webhooks be retried before the event counts as lost?", choices: [
+                .init(label: "Exponential backoff", detail: "Five attempts over an hour, then the dead-letter queue"),
+                .init(label: "Fixed interval", detail: "Every five minutes for a day"),
+                .init(label: "Let Stripe retry", detail: "Return a 500 and keep no state of our own"),
+            ]),
+            AgentQuestion(text: "Who should hear about an event that is lost?"),
+        ]
         record("ask-perm", .permission, project: "Notched", tool: "Bash", detail: "git push --force-with-lease",
-               branch: "feat/auth", replyToken: "tok-perm")
-        record("ask-plan", .question, project: "Notched", tool: "ExitPlanMode", branch: "main", replyToken: "tok-plan")
+               branch: "feat/auth", replyToken: "tok-perm", brief: "Publish the rebased branch")
+        record("ask-plan", .question, project: "Notched", tool: "ExitPlanMode", branch: "main", replyToken: "tok-plan",
+               brief: "Move replies to a local socket: Open agent-reply.sock with mode 0600 and answer each hook on it")
         record("ask-question", .question, project: "checkout-api", tool: "AskUserQuestion", agent: .claude,
-               branch: "stripe-retries", replyToken: "tok-question")
+               branch: "stripe-retries", replyToken: "tok-question", brief: retries[0].text, questions: retries)
+        record("told-done", .done, project: "flotion", tool: nil, branch: "sync",
+               brief: "Fixed the sync loop: two windows no longer write the same page, and a test covers it.")
         check(await waitFor {
             visible("ask-perm")?.prompt == .permission && visible("ask-plan")?.prompt == .plan
                 && visible("ask-question")?.prompt == .question
@@ -452,7 +463,8 @@ enum SelfTest {
         await pause(0.8)
         _ = snapshot("10f-agent-reply-empty")
         controller.send(.agentReplyTextChanged("Keep the socket fail-open when Notched is closed"))
-        check(state.acceptsKeyInput && panel.allowsKeyInput, "composing a reply enables key input on the panel")
+        check(state.acceptsKeyInput && panel.allowsKeyInput == !TestHost.isBackground && !(TestHost.isBackground && panel.isKeyWindow),
+              "composing a reply takes the keyboard, but never from the user in a background run")
         await pause(0.8)
         _ = snapshot("10g-agent-reply-typed")
         controller.send(.agentReplySend(planID, .deny("Keep the socket fail-open when Notched is closed")))
@@ -466,6 +478,20 @@ enum SelfTest {
             controller.send(.agentReplyResult(req.id, error: nil))
         }
         check(!state.acceptsKeyInput && !panel.allowsKeyInput, "sending a reply releases key input")
+        let questionID = AgentSessionID(tool: .claude, session: "ask-question")
+        controller.send(.agentReplyBegin(questionID))
+        await pause(1)
+        _ = snapshot("10j-agent-question")
+        controller.send(.agentReplySubmit("Exponential backoff"))
+        await pause(1)
+        _ = snapshot("10k-agent-second-question")
+        check(state.agents.composer?.answers == ["Exponential backoff"] && state.acceptsKeyInput, "a choice leads to the next question")
+        controller.send(.agentReplySubmit("The on-call channel"))
+        check(state.agents.replyRequest?.decision == .answer(["Exponential backoff", "The on-call channel"]),
+              "the last answer sends them all")
+        if let req = state.agents.replyRequest {
+            controller.send(.agentReplyResult(req.id, error: nil))
+        }
         let permID = AgentSessionID(tool: .claude, session: "ask-perm")
         controller.send(.agentReplySend(permID, .allow))
         if let req = state.agents.replyRequest {
@@ -478,7 +504,15 @@ enum SelfTest {
         for name in ["ask-perm", "ask-plan", "ask-question"] {
             try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))
         }
-        check(await waitFor { visible("ask-perm") == nil && visible("ask-plan") == nil && visible("ask-question") == nil }, "reply test sessions leave")
+        check(await waitFor { visible("ask-plan") == nil && visible("ask-perm") == nil && visible("ask-question") == nil }, "answered sessions leave")
+        controller.send(.pointerDown(onNotch))
+        await pause(0.8)
+        _ = snapshot("10l-agent-finished")
+        controller.send(.pointerDown(farAway))
+        for name in ["told-done"] {
+            try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))
+        }
+        check(await waitFor { visible("told-done") == nil }, "reply test sessions leave")
 
         record("busy-1", .done, project: "flotion", tool: nil)
         check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },

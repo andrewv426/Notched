@@ -18,6 +18,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     public let branch: String?
     public let promptPreview: String?
     public let toolDetail: String?
+    public let brief: String?
+    public let questions: [AgentQuestion]
     public internal(set) var status: AgentStatus
     public let toolName: String?
     public let host: String?
@@ -43,6 +45,8 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         branch = record.branch
         promptPreview = record.promptPreview
         toolDetail = record.toolDetail
+        brief = record.brief
+        questions = record.questions ?? []
         status = record.status
         toolName = record.toolName
         host = record.host
@@ -53,6 +57,32 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
         stamp = record.since
         lastHeard = instant(record.updated)
         self.liveness = record.effective(liveness)
+    }
+
+    /// The question the composer is at.
+    public func question(at composer: AgentReplyComposer?) -> AgentQuestion? {
+        guard status == .question, let composer, composer.answers.count < questions.count else { return nil }
+        return questions[composer.answers.count]
+    }
+
+    /// What the row says the session is about.
+    public var summary: String {
+        switch status {
+        case .working: brief ?? toolDetail ?? toolName.map { "Using \($0)" } ?? promptPreview ?? "Working"
+        case .permission: brief ?? (toolDetail == nil ? toolName.map { "Allow \($0)?" } ?? "Needs permission" : "")
+        case .question where toolName == "ExitPlanMode": brief.map { "Plan: \($0)" } ?? "Plan to review"
+        case .question: brief ?? "Has a question"
+        case .done: brief ?? promptPreview ?? "Completed"
+        case .failed: brief ?? "Failed"
+        }
+    }
+
+    /// `summary`, or the question the composer is at, and how many there are.
+    public func about(at composer: AgentReplyComposer? = nil) -> String {
+        let text = question(at: composer)?.text ?? summary
+        guard status == .question, questions.count > 1 else { return text }
+        // no-break spaces keep the count in one piece
+        return "\(text) (\((composer?.answers.count ?? 0) + 1)\u{A0}of\u{A0}\(questions.count))"
     }
 
     public var canReply: Bool { status.needsInput && replyToken != nil }
@@ -278,6 +308,8 @@ public struct AgentBoard: Equatable, Sendable {
         c.error = nil
         composer = c
         let key = DraftKey(session: c.session, stamp: c.stamp)
+        // a draft comes back under the first question, so only what was written there is one
+        guard c.answers.isEmpty else { return }
         if text.isEmpty { drafts.removeValue(forKey: key) } else { drafts[key] = text }
     }
 
@@ -285,9 +317,24 @@ public struct AgentBoard: Equatable, Sendable {
         composer = nil
     }
 
+    /// The user gave `text` as their answer. It goes to the agent once its last question has one.
+    mutating func submitReply(_ text: String) {
+        guard var c = composer, !c.isSending, let s = listed(c.session),
+              let decision = prompt(of: s)?.decision(typed: text) else { return }
+        c.text = text
+        composer = c
+        guard case .answer(let answer) = decision else { return sendReply(s.id, decision: decision) }
+        let answers = c.answers + answer
+        if answers.count >= s.questions.count { return sendReply(s.id, decision: .answer(answers)) }
+        c.answers = answers
+        c.text = ""
+        c.error = nil
+        composer = c
+        drafts.removeValue(forKey: DraftKey(session: c.session, stamp: c.stamp))
+    }
+
     mutating func sendReply(_ id: AgentSessionID, decision: AgentReplyDecision) {
         guard let s = listed(id), let prompt = prompt(of: s), let token = s.replyToken, !isSending(s) else { return }
-        if case .answer(let msg) = decision, msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
         let reqID = emitReply(session: id, token: token, decision: decision)
         sending[id] = PendingReply(id: reqID, token: token, answer: prompt.answer(decision))
         if var c = composer, c.session == id, c.token == token {

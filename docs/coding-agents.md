@@ -68,7 +68,17 @@ Then delete `~/Library/Application Support/Notched`. If you delete only that fol
 
 ## Rows
 
-A row shows the agent's mark, the project (the repository, also from inside a worktree), the Git branch when available, and a short activity detail. Click it to bring that agent's app forward.
+A row shows the agent's mark, the project (the repository, also from inside a worktree), the Git branch when available, and what the agent says it is doing, asking or has done. Click it to bring that agent's app forward.
+
+Claude Code and Codex report the last message of a turn, so a finished row opens with the outcome. Cursor and Antigravity do not, so theirs shows your prompt.
+
+Where the agent waits for an answer, the row takes it:
+
+- **Permission:** Allow, or Deny with an optional note on what to do instead. Claude Code and Codex.
+- **Plan:** Approve, or Revise with what to change. Claude Code.
+- **Question:** Reply shows the whole question and its choices. Click one, or write your own. Several questions come one after another and are sent together. Claude Code.
+
+An agent waits up to two minutes for Notched, then asks in its own app.
 
 Opening the notch clears nothing:
 
@@ -118,8 +128,11 @@ Each hook runs `notched-agent`, which writes one JSON file per session and per s
 | `promptPreview` | the start of your last prompt |
 | `toolDetail` | the start of a command, or a file's name without its folder |
 | `name` | a subagent's type or task |
+| `brief` | what a command is for, a plan's title and opening, the question, or the opening of the last message of a finished turn |
+| `questions` | the questions an agent asks, with their suggested answers |
+| `replyToken` | set while an agent waits for an answer from Notched |
 
-`promptPreview`, `toolDetail` and `name` hold at most 120 characters each. The helper is given the agent's whole hook event and drops the rest of it.
+`promptPreview`, `toolDetail` and `name` hold at most 120 characters each, and `brief` 160, or 400 for a question. An answer's explanation holds 200. The helper is given the agent's whole hook event and drops the rest of it.
 
 Before it saves them, the helper replaces what looks like a password or a key with `…`: the value in `API_TOKEN=abc`, `--password abc`, `"password": "abc"`, `Authorization: Bearer abc`, `curl -u me:abc` and `postgres://me:abc@host`, and keys with a well-known start such as `ghp_`. Other forms are saved as they are, such as `mysql -pabc` or a password in a sentence.
 

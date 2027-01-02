@@ -34,6 +34,8 @@ public enum NotchEvent: Equatable, Sendable {
     case agentReplyBegin(AgentSessionID)
     /// Edits the inline reply composer text.
     case agentReplyTextChanged(String)
+    /// Return, Send or a choice: this is the answer to what the composer shows.
+    case agentReplySubmit(String)
     /// Closes the inline reply composer, keeping the draft.
     case agentReplyCancel
     /// Sends a reply decision (allow, deny, answer, passthrough) to a waiting hook.
@@ -216,6 +218,8 @@ public struct NotchState: Equatable, Sendable {
             if surface.isOpen, page == .agents { agents.beginReply(id) }
         case .agentReplyTextChanged(let text):
             agents.updateReplyText(text)
+        case .agentReplySubmit(let text):
+            agents.submitReply(text)
         case .agentReplyCancel:
             agents.cancelReply()
         case .agentReplySend(let id, let decision):
@@ -277,7 +281,7 @@ public struct NotchState: Equatable, Sendable {
         if !surface.isOpen || page != .status { system.showUsage(false) }
         saving.settle(showingMusic: surface.isOpen && page == .music, playing: media.nowPlaying)
         if surface.isOpen, page == .agents {
-            agentsBody = max(AgentListMetrics.body(for: agents.groups, composing: agents.composer != nil),
+            agentsBody = max(AgentListMetrics.body(for: agents.groups, composer: agents.composer),
                              wasListingAgents ? agentsBody : 0)
         }
     }

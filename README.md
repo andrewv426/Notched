@@ -80,7 +80,7 @@ You can use these without connecting an agent.
 
 Notched runs on your Mac with no account, analytics or update service.
 
-**Agent hooks** save one [file per session or subagent](docs/coding-agents.md#what-a-record-holds). It can include project paths and up to 120 characters each of a prompt, command and subagent task. The helper masks common secrets, but sensitive text can still appear on disk or in the notch.
+**Agent hooks** save one [file per session or subagent](docs/coding-agents.md#what-a-record-holds). It can include project paths, the start of a prompt, a command, a plan and an agent's last message, and the questions it asks you. The helper masks common secrets, but sensitive text can still appear on disk or in the notch.
 
 **[Show T3 Code Threads](docs/coding-agents.md#t3-code)** is off by default. If enabled, Notched can read local thread titles, project paths and activity while T3 Code runs, even without hooks.
 

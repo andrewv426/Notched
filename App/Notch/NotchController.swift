@@ -8,6 +8,9 @@ import SwiftUI
 struct ShellOptions {
     /// Mouse monitors, screen-change and wake observers.
     var followsRealInput = true
+    /// Whether the panel may take the keyboard for a reply. A background test run never does: the user
+    /// is typing in another app.
+    var mayTakeKeyboard = true
     /// Whether clicking an agent row may bring another app to the front.
     var mayActivateApps = true
     /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
@@ -191,7 +194,7 @@ final class NotchController {
         if panel.ignoresMouseEvents == state.capturesPointer {
             panel.ignoresMouseEvents = !state.capturesPointer
         }
-        if panel.allowsKeyInput != state.acceptsKeyInput {
+        if options.mayTakeKeyboard, panel.allowsKeyInput != state.acceptsKeyInput {
             panel.allowsKeyInput = state.acceptsKeyInput
             if state.acceptsKeyInput {
                 panel.makeKey()

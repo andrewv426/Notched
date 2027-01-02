@@ -18,17 +18,6 @@ extension AgentStatus {
 }
 
 extension AgentSession {
-    /// what the agent is doing or waiting for
-    var detail: String {
-        switch status {
-        case .working: toolDetail ?? toolName.map { "Using \($0)" } ?? promptPreview ?? "Working"
-        case .permission: toolDetail ?? toolName.map { "Allow \($0)?" } ?? "Needs permission"
-        case .question: toolName == "ExitPlanMode" ? "Plan to review" : "Has a question"
-        case .done: promptPreview ?? "Completed"
-        case .failed: "Failed"
-        }
-    }
-
     func elapsed(at now: Instant) -> String {
         let minutes = Int(since.duration(to: now).components.seconds / 60)
         if minutes < 1 { return "now" }
@@ -89,13 +78,22 @@ struct AgentPage: View {
                                         let composer = agents.composer?.session == session.id ? agents.composer : nil
                                         AgentRow(session: session, entry: entry, now: .now, stage: stage(of: session),
                                                  dismissable: session.status != .working && !agents.isDismissed(session),
-                                                 error: composer?.error, send: send)
-                                            .frame(height: AgentListMetrics.row)
+                                                 composer: composer, send: send)
+                                            .frame(height: AgentListMetrics.row(session, composer: composer))
                                             .recede(recedes(session.id))
                                             .transition(.blurReplace)
+                                        if let composer, let question = session.question(at: composer) {
+                                            ForEach(Array(question.choices.enumerated()), id: \.element.label) { place, choice in
+                                                ChoiceRow(choice: choice, place: place) { pick(choice, of: question, in: composer) }
+                                                    .frame(height: AgentListMetrics.choice)
+                                                    .padding(.leading, AgentTile.textInset - 8)
+                                                    .disabled(composer.isSending)
+                                                    .transition(HandOver())
+                                            }
+                                        }
                                         if let composer, let prompt = agents.prompt(of: session) {
                                             ReplyField(session: session, prompt: prompt, composer: composer, send: send)
-                                                .padding(.top, 2)
+                                                .padding(.top, 6)
                                                 .padding(.bottom, 4)
                                                 .padding(.leading, AgentTile.textInset)
                                                 .padding(.trailing, 8)
@@ -127,6 +125,7 @@ struct AgentPage: View {
                         .padding(.bottom, AgentListMetrics.bottom)
                         .animation(Motion.swap, value: groups)
                         .animation(Motion.swap, value: agents.composer?.session)
+                        .animation(Motion.swap, value: agents.composer?.answers)
                     }
                     .scrollIndicators(.never)
                     .onChange(of: agents.composer?.session) { _, session in
@@ -146,7 +145,16 @@ struct AgentPage: View {
         guard let prompt = agents.prompt(of: session) else { return .idle }
         if agents.isSending(session) { return .sending }
         guard let composer = agents.composer, composer.session == session.id else { return .asking(prompt) }
-        return .writing(prompt, prompt.decision(typed: composer.text))
+        return .writing(prompt, canSend: prompt.decision(typed: composer.text) != nil,
+                        hasMore: composer.answers.count + 1 < session.questions.count)
+    }
+
+    /// One choice answers the question. Where several may be given, each goes into the line to be sent together.
+    private func pick(_ choice: AgentQuestion.Choice, of question: AgentQuestion, in composer: AgentReplyComposer) {
+        guard question.takesSeveral else { return send(.agentReplySubmit(choice.label)) }
+        var picked = composer.text.split(separator: ", ").map(String.init)
+        if let place = picked.firstIndex(of: choice.label) { picked.remove(at: place) } else { picked.append(choice.label) }
+        send(.agentReplyTextChanged(picked.joined(separator: ", ")))
     }
 
     private func header(_ kind: AgentGroup.Kind) -> some View {
@@ -219,6 +227,9 @@ private struct SubagentRow: View {
     let dismiss: () -> Void
     @State private var hovering = false
 
+    /// Its one line has room for the command or for what it is about. To allow it, the command.
+    private var line: String { session.status == .permission ? session.toolDetail ?? session.summary : session.summary }
+
     var body: some View {
         HStack(spacing: 2) {
             Button(action: open) {
@@ -233,8 +244,8 @@ private struct SubagentRow: View {
                         .frame(maxWidth: isOver ? .infinity : 130, alignment: .leading)
                         .fixedSize(horizontal: !isOver, vertical: false)
                     if !isOver {
-                        Text(session.detail)
-                            .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
+                        Text(line)
+                            .font(.system(size: 11, design: line == session.toolDetail ? .monospaced : .default))
                             .foregroundStyle(session.status.wantsUser ? Palette.accent : Palette.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -249,7 +260,7 @@ private struct SubagentRow: View {
             }
             .buttonStyle(Touch(hoverScale: 1))
             .help("Bring \(session.id.tool.name)'s app to the front")
-            .accessibilityLabel("\(session.name ?? "Subagent"), \(session.status.rawValue), \(session.detail)")
+            .accessibilityLabel("\(session.name ?? "Subagent"), \(session.status.rawValue), \(line)")
             if dismissable { DismissButton(action: dismiss) }
         }
         // the name starts where the session's does
@@ -299,7 +310,7 @@ private struct AgentRow: View {
     let now: Instant
     let stage: Stage
     let dismissable: Bool
-    let error: String?
+    let composer: AgentReplyComposer?
     let send: (NotchEvent) -> Void
     @State private var hovering = false
 
@@ -307,8 +318,7 @@ private struct AgentRow: View {
     enum Stage: Equatable {
         case idle
         case asking(AgentPrompt)
-        /// With what Return would send, if anything.
-        case writing(AgentPrompt, AgentReplyDecision?)
+        case writing(AgentPrompt, canSend: Bool, hasMore: Bool)
         case sending
         case answered(AgentAnswer)
 
@@ -329,6 +339,8 @@ private struct AgentRow: View {
 
     private func open() { send(.agentActivated(session.id)) }
 
+    private var about: String { session.about(at: composer) }
+
     var body: some View {
         HStack(spacing: 2) {
             row
@@ -345,11 +357,12 @@ private struct AgentRow: View {
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
         .animation(Motion.swap, value: stage.step)
-        .animation(Motion.swap, value: error)
+        .animation(Motion.swap, value: about)
+        .animation(Motion.swap, value: composer?.error)
     }
 
     private var row: some View {
-        let isCommand = session.status == .permission && session.toolDetail != nil && error == nil
+        let command = session.status == .permission ? session.toolDetail : nil
         return Button(action: open) {
             HStack(spacing: AgentTile.gap) {
                 AgentTile(session: session, stage: stage)
@@ -366,13 +379,22 @@ private struct AgentRow: View {
                             .foregroundStyle(Palette.tertiary)
                         }
                     }
-                    Text(error ?? session.detail)
-                        .font(.system(size: 11, design: isCommand ? .monospaced : .default))
-                        // both ends of a command matter to whoever allows it
-                        .truncationMode(isCommand ? .middle : .tail)
-                        .foregroundStyle(session.status == .failed || error != nil ? Palette.accent : Palette.secondary)
-                        .id(error)
-                        .transition(HandOver())
+                    if let text = composer?.error ?? (about.isEmpty ? nil : about) {
+                        Text(text)
+                            .font(.system(size: 11))
+                            .foregroundStyle(session.status == .failed || composer?.error != nil ? Palette.accent
+                                : composer != nil && command == nil ? Palette.ink : Palette.secondary)
+                            .lineLimit(command == nil ? (composer == nil ? 2 : 10) : 1)
+                            .id(text)
+                            .transition(HandOver())
+                    }
+                    if let command, composer?.error == nil || about.isEmpty == false {
+                        Text(command)
+                            .font(.system(size: 11, design: .monospaced))
+                            // both ends of a command matter to whoever allows it
+                            .truncationMode(.middle)
+                            .foregroundStyle(about.isEmpty ? Palette.secondary : Palette.tertiary)
+                    }
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -407,13 +429,13 @@ private struct AgentRow: View {
                 }
             }
             .padding(.trailing, -8)
-        case .writing(let prompt, let decision):
+        case .writing(let prompt, let canSend, let hasMore):
             HStack(spacing: 4) {
                 WordButton(title: "Cancel") { send(.agentReplyCancel) }
-                WordButton(title: prompt == .permission ? "Deny" : "Send", isMain: true) {
-                    if let decision { send(.agentReplySend(session.id, decision)) }
+                WordButton(title: prompt == .permission ? "Deny" : hasMore ? "Next" : "Send", isMain: true) {
+                    if let composer { send(.agentReplySubmit(composer.text)) }
                 }
-                .disabled(decision == nil)
+                .disabled(!canSend)
             }
             .padding(.trailing, -8)
         case .sending:
@@ -441,6 +463,38 @@ private struct AgentRow: View {
     }
 }
 
+/// An answer the agent suggests, and what it would mean.
+private struct ChoiceRow: View {
+    let choice: AgentQuestion.Choice
+    let place: Int
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(choice.label)
+                    .font(.label(12, .medium))
+                    .foregroundStyle(Palette.ink)
+                if let detail = choice.detail {
+                    Text(detail)
+                        .font(.system(size: 11))
+                        .foregroundStyle(hovering ? Palette.secondary : Palette.tertiary)
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Palette.fill.opacity(hovering ? 1 : 0)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .modifier(Arrive(order: place))
+    }
+}
+
 /// Where the user writes an answer: straight onto the page, under the row's own text. It grows with
 /// what is written, up to three lines.
 private struct ReplyField: View {
@@ -455,13 +509,12 @@ private struct ReplyField: View {
         switch prompt {
         case .permission: "What to do instead (optional)"
         case .plan: "What to change"
-        case .question: "Reply to \(session.id.tool.name)"
+        case .question: session.question(at: composer)?.choices.isEmpty == false ? "Or something else" : "Your answer"
         }
     }
 
     private func submit() {
-        guard !composer.isSending, let decision = prompt.decision(typed: composer.text) else { return }
-        send(.agentReplySend(session.id, decision))
+        send(.agentReplySubmit(composer.text))
     }
 
     var body: some View {

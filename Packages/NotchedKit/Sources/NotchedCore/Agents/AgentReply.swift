@@ -11,7 +11,8 @@ public enum AgentReplyKind: String, Codable, Equatable, Sendable {
 public enum AgentReplyDecision: Equatable, Sendable {
     case allow
     case deny(String?)
-    case answer(String)
+    /// One answer for each question, in order.
+    case answer([String])
     case passthrough
 }
 
@@ -28,7 +29,7 @@ public enum AgentPrompt: Equatable, Sendable {
         switch self {
         case .permission: return .deny(text.isEmpty ? nil : text)
         case .plan: return text.isEmpty ? nil : .deny(text)
-        case .question: return text.isEmpty ? nil : .answer(text)
+        case .question: return text.isEmpty ? nil : .answer([text])
         }
     }
 
@@ -70,6 +71,8 @@ public struct AgentReplyComposer: Equatable, Sendable {
     public let session: AgentSessionID
     public let token: String
     public let stamp: Double
+    /// What was answered to the questions before the one on show.
+    public var answers: [String] = []
     public var text: String
     public var isSending: Bool
     public var error: String?
@@ -104,6 +107,7 @@ public enum AgentReplyWire {
     private struct DecisionMessage: Codable {
         let behavior: String
         let message: String?
+        var answers: [String]?
     }
 
     public static func registrationLine(_ registration: Registration) -> Data {
@@ -120,7 +124,7 @@ public enum AgentReplyWire {
         let wire: DecisionMessage = switch decision {
         case .allow: DecisionMessage(behavior: "allow", message: nil)
         case .deny(let msg): DecisionMessage(behavior: "deny", message: nonEmpty(msg))
-        case .answer(let msg): DecisionMessage(behavior: "answer", message: msg)
+        case .answer(let msg): DecisionMessage(behavior: "answer", message: nil, answers: msg)
         case .passthrough: DecisionMessage(behavior: "passthrough", message: nil)
         }
         var data = (try? JSONEncoder().encode(wire)) ?? Data("{\"behavior\":\"passthrough\"}".utf8)
@@ -133,7 +137,7 @@ public enum AgentReplyWire {
         switch wire.behavior {
         case "allow": return .allow
         case "deny": return .deny(nonEmpty(wire.message))
-        case "answer": return .answer(wire.message ?? "")
+        case "answer": return .answer(wire.answers ?? [])
         case "passthrough": return .passthrough
         default: return nil
         }
@@ -173,15 +177,14 @@ public enum AgentReplyWire {
             let answer: Decision = switch decision {
             case .allow: Decision(behavior: "allow", message: nil)
             case .deny(let msg): Decision(behavior: "deny", message: nonEmpty(msg))
-            case .answer(let msg): Decision(behavior: "deny", message: nonEmpty(msg))
+            case .answer(let answers): Decision(behavior: "deny", message: nonEmpty(answers.joined(separator: "\n")))
             case .passthrough: Decision(behavior: "allow", message: nil)
             }
             return encodeJSON(Envelope(hookSpecificOutput: Output(decision: answer)))
         case .question:
-            if case .allow = decision {
-                var output: [String: Any] = ["hookEventName": "PreToolUse", "permissionDecision": "allow"]
-                let hook = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
-                output["updatedInput"] = hook?["tool_input"]
+            let hook = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+            if let input = allowedInput(hook?["tool_input"] as? [String: Any], decision: decision) {
+                let output: [String: Any] = ["hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": input]
                 let data = try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": output],
                                                        options: [.sortedKeys, .withoutEscapingSlashes])
                 return data.map { String(decoding: $0, as: UTF8.self) }
@@ -197,13 +200,28 @@ public enum AgentReplyWire {
             let output: Output = switch decision {
             case .deny(let msg):
                 Output(permissionDecision: "deny", permissionDecisionReason: nonEmpty(msg))
-            case .answer(let msg):
+            case .answer(let answers):
                 Output(permissionDecision: "deny",
-                       permissionDecisionReason: nonEmpty(msg).map { "The user answered directly: \($0)" })
+                       permissionDecisionReason: nonEmpty(answers.joined(separator: "\n")).map { "The user answered directly: \($0)" })
             case .allow, .passthrough:
                 Output(permissionDecision: "allow", permissionDecisionReason: nil)
             }
             return encodeJSON(Envelope(hookSpecificOutput: output))
+        }
+    }
+
+    /// The tool's input as the user settled it: a plan as it was, or the questions with their answers.
+    /// Nil when the decision is not a yes, or does not answer every question.
+    private static func allowedInput(_ input: [String: Any]?, decision: AgentReplyDecision) -> [String: Any]? {
+        guard var input else { return nil }
+        switch decision {
+        case .allow: return input
+        case .answer(let answers):
+            let asked = (input["questions"] as? [[String: Any]] ?? []).compactMap { $0["question"] as? String }
+            guard !asked.isEmpty, asked.count == answers.count else { return nil }
+            input["answers"] = Dictionary(zip(asked, answers), uniquingKeysWith: { first, _ in first })
+            return input
+        case .deny, .passthrough: return nil
         }
     }
 
