@@ -94,7 +94,7 @@ if let replyTarget {
     } else {
         decision = .passthrough
     }
-    writeStdout(AgentReplyWire.hookStdout(tool: tool, kind: replyTarget.kind, decision: decision))
+    writeStdout(AgentReplyWire.hookStdout(tool: tool, kind: replyTarget.kind, decision: decision, payload: payload))
 
     if let name = AgentRecord.fileName(tool: tool, session: replyTarget.session),
        let data = try? Data(contentsOf: inbox.appendingPathComponent(name)),

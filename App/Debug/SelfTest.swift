@@ -438,27 +438,39 @@ enum SelfTest {
         record("ask-perm", .permission, project: "Notched", tool: "Bash", detail: "git push --force-with-lease",
                branch: "feat/auth", replyToken: "tok-perm")
         record("ask-plan", .question, project: "Notched", tool: "ExitPlanMode", branch: "main", replyToken: "tok-plan")
-        check(await waitFor { visible("ask-perm")?.canReply == true && visible("ask-plan")?.canReply == true },
-              "replyable sessions carry their reply token")
+        record("ask-question", .question, project: "checkout-api", tool: "AskUserQuestion", agent: .claude,
+               branch: "stripe-retries", replyToken: "tok-question")
+        check(await waitFor {
+            visible("ask-perm")?.prompt == .permission && visible("ask-plan")?.prompt == .plan
+                && visible("ask-question")?.prompt == .question
+        }, "each replyable session offers the answers to what it asks")
         controller.send(.pointerDown(onNotch))
         await pause(0.8)
         _ = snapshot("10e-agent-reply-actions")
         let planID = AgentSessionID(tool: .claude, session: "ask-plan")
         controller.send(.agentReplyBegin(planID))
+        await pause(0.8)
+        _ = snapshot("10f-agent-reply-empty")
         controller.send(.agentReplyTextChanged("Keep the socket fail-open when Notched is closed"))
         check(state.acceptsKeyInput && panel.allowsKeyInput, "composing a reply enables key input on the panel")
         await pause(0.8)
-        _ = snapshot("10f-agent-reply-composer")
-        controller.send(.agentReplySend(planID, .answer("Keep the socket fail-open when Notched is closed")))
+        _ = snapshot("10g-agent-reply-typed")
+        controller.send(.agentReplySend(planID, .deny("Keep the socket fail-open when Notched is closed")))
+        if let req = state.agents.replyRequest {
+            controller.send(.agentReplyResult(req.id, error: "The prompt has closed"))
+            await pause(0.8)
+            _ = snapshot("10h-agent-reply-error")
+            controller.send(.agentReplySend(planID, .deny("Keep the socket fail-open when Notched is closed")))
+        }
         if let req = state.agents.replyRequest {
             controller.send(.agentReplyResult(req.id, error: nil))
         }
         check(!state.acceptsKeyInput && !panel.allowsKeyInput, "sending a reply releases key input")
         controller.send(.pointerDown(farAway))
-        for name in ["ask-perm", "ask-plan"] {
+        for name in ["ask-perm", "ask-plan", "ask-question"] {
             try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))
         }
-        check(await waitFor { visible("ask-perm") == nil && visible("ask-plan") == nil }, "reply test sessions leave")
+        check(await waitFor { visible("ask-perm") == nil && visible("ask-plan") == nil && visible("ask-question") == nil }, "reply test sessions leave")
 
         record("busy-1", .done, project: "flotion", tool: nil)
         check(await waitFor { state.layout == .callout && state.agents.attention.first?.id.session == "busy-1" },

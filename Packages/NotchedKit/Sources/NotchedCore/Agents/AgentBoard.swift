@@ -56,6 +56,13 @@ public struct AgentSession: Equatable, Sendable, Identifiable {
     }
 
     public var canReply: Bool { status.needsInput && replyToken != nil }
+
+    /// What the agent asks, if it can be answered from Notched.
+    public var prompt: AgentPrompt? {
+        guard canReply else { return nil }
+        if status == .permission { return .permission }
+        return toolName == "ExitPlanMode" ? .plan : .question
+    }
 }
 
 /// A row in the open panel was clicked: bring the app the agent runs in to the front, once per `at`.

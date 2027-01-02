@@ -66,23 +66,15 @@ struct AgentPage: View {
                                 header(group.kind).frame(height: AgentListMetrics.header)
                                 ForEach(group.entries) { entry in
                                     let session = entry.session
-                                    let isComposing = agents.composer?.session == session.id
+                                    let composer = agents.composer?.session == session.id ? agents.composer : nil
                                     AgentRow(session: session, entry: entry, now: .now,
                                              dismissable: session.status != .working && !agents.isDismissed(session),
-                                             isSending: agents.isSending(session),
-                                             isComposing: isComposing,
-                                             open: { send(.agentActivated(session.id)) },
-                                             toggle: { send(.agentSubagentsToggled(session.id)) },
-                                             dismiss: { send(.agentDismissed(session.id)) },
-                                             allow: { send(.agentReplySend(session.id, .allow)) },
-                                             deny: { send(.agentReplySend(session.id, .deny(nil))) },
-                                             beginReply: { send(.agentReplyBegin(session.id)) })
+                                             isSending: agents.isSending(session), composer: composer, send: send)
                                         .frame(height: AgentListMetrics.row)
                                         .transition(.blurReplace)
-                                    if let composer = agents.composer, composer.session == session.id {
-                                        ReplyComposerView(session: session, composer: composer, send: send)
-                                            .padding(.top, 4)
-                                            .padding(.bottom, 2)
+                                    if let composer, let prompt = session.prompt {
+                                        ReplyField(session: session, prompt: prompt, composer: composer, send: send)
+                                            .frame(height: AgentListMetrics.composer)
                                             .transition(.blurReplace)
                                     }
                                     ForEach(entry.shown) { child in
@@ -92,12 +84,6 @@ struct AgentPage: View {
                                                     dismiss: { send(.agentDismissed(child.id)) })
                                             .frame(height: AgentListMetrics.subagent)
                                             .transition(.blurReplace)
-                                        if let composer = agents.composer, composer.session == child.id {
-                                            ReplyComposerView(session: child, composer: composer, send: send)
-                                                .padding(.top, 4)
-                                                .padding(.bottom, 2)
-                                                .transition(.blurReplace)
-                                        }
                                     }
                                 }
                             }
@@ -228,30 +214,70 @@ private struct SubagentRow: View {
     }
 }
 
+/// A row has at most one pill, and it answers the agent from here. Anything else is plain text.
+private struct PillButton: View {
+    let title: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.label(11, .semibold))
+                .foregroundStyle(isEnabled ? .black : Palette.tertiary)
+                .padding(.horizontal, 11)
+                .frame(height: 23)
+                .background(isEnabled ? Palette.ink : Palette.fillHover, in: Capsule())
+                .fixedSize()
+        }
+        .buttonStyle(Touch(hoverScale: 1.04))
+    }
+}
+
+private struct TextButton: View {
+    let title: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.label(11))
+                .foregroundStyle(Palette.secondary)
+                .padding(.horizontal, 10)
+                .fixedSize()
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(Touch(hoverScale: 1.04))
+    }
+}
+
 private struct AgentRow: View {
     let session: AgentSession
     let entry: AgentEntry
     let now: Instant
     let dismissable: Bool
     let isSending: Bool
-    let isComposing: Bool
-    let open: () -> Void
-    let toggle: () -> Void
-    let dismiss: () -> Void
-    let allow: () -> Void
-    let deny: () -> Void
-    let beginReply: () -> Void
+    let composer: AgentReplyComposer?
+    let send: (NotchEvent) -> Void
     @State private var hovering = false
+
+    /// A prompt that can be answered here goes away when it is answered, or when its app takes it back.
+    private var showsDismiss: Bool { dismissable && session.prompt == nil }
+
+    private func open() { send(.agentActivated(session.id)) }
 
     var body: some View {
         HStack(spacing: 2) {
             row
-            if !entry.subagents.isEmpty { Disclosure(entry: entry, action: toggle).padding(.leading, 4) }
+            if !entry.subagents.isEmpty {
+                Disclosure(entry: entry) { send(.agentSubagentsToggled(session.id)) }.padding(.leading, 4)
+            }
             trailing
-            if dismissable { DismissButton(action: dismiss) }
+            if showsDismiss { DismissButton { send(.agentDismissed(session.id)) } }
         }
         .padding(.leading, 8)
-        .padding(.trailing, dismissable ? 2 : 8)
+        .padding(.trailing, showsDismiss ? 2 : 8)
         .frame(maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.fill.opacity(hovering ? 1 : 0)))
         .onHover { hovering = $0 }
@@ -259,8 +285,9 @@ private struct AgentRow: View {
     }
 
     private var row: some View {
-        Button(action: open) {
-            HStack(spacing: 11) {
+        let isCommand = session.status == .permission && session.toolDetail != nil && composer?.error == nil
+        return Button(action: open) {
+            HStack(spacing: AgentTile.gap) {
                 AgentTile(session: session)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
@@ -275,9 +302,11 @@ private struct AgentRow: View {
                             .foregroundStyle(Palette.tertiary)
                         }
                     }
-                    Text(session.detail)
-                        .font(.system(size: 11, design: session.status == .permission && session.toolDetail != nil ? .monospaced : .default))
-                        .foregroundStyle(session.status == .failed ? Palette.accent : Palette.secondary)
+                    Text(composer?.error ?? session.detail)
+                        .font(.system(size: 11, design: isCommand ? .monospaced : .default))
+                        // both ends of a command matter to whoever allows it
+                        .truncationMode(isCommand ? .middle : .tail)
+                        .foregroundStyle(session.status == .failed || composer?.error != nil ? Palette.accent : Palette.secondary)
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -292,207 +321,94 @@ private struct AgentRow: View {
 
     @ViewBuilder
     private var trailing: some View {
-        if session.status == .permission, session.canReply {
-            HStack(spacing: 4) {
-                if isSending {
-                    WorkingDial(size: 13)
-                        .padding(.horizontal, 8)
-                } else {
-                    Button(action: deny) {
-                        Text("Deny")
-                            .font(.label(11, .medium))
-                            .foregroundStyle(Palette.ink)
-                            .padding(.horizontal, 9)
-                            .frame(height: 23)
-                            .background(Palette.fillHover, in: Capsule())
-                    }
-                    .buttonStyle(Touch(hoverScale: 1.04))
-                    .help("Deny this tool request")
-
-                    Button(action: allow) {
-                        Text("Allow")
-                            .font(.label(11, .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 10)
-                            .frame(height: 23)
-                            .background(Palette.ink, in: Capsule())
-                    }
-                    .buttonStyle(Touch(hoverScale: 1.04))
-                    .help("Allow this tool request")
-
-                    compactIcon(.reply, active: isComposing, help: "Deny with a reason", action: beginReply)
-                    if session.host != nil {
-                        compactIcon(.external, active: false, help: "Open in \(session.id.tool.name)", action: open)
-                    }
-                }
-            }
-            .padding(.leading, 6)
-        } else if session.status == .question, session.canReply {
-            HStack(spacing: 4) {
-                if isSending {
-                    WorkingDial(size: 13)
-                        .padding(.horizontal, 8)
-                } else {
-                    Button(action: beginReply) {
-                        Text("Reply")
-                            .font(.label(11, .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 11)
-                            .frame(height: 23)
-                            .background(Palette.ink, in: Capsule())
-                    }
-                    .buttonStyle(Touch(hoverScale: 1.04))
-                    .help("Reply inline in Notched")
-
-                    if session.host != nil {
-                        compactIcon(.external, active: false, help: "Open in \(session.id.tool.name)", action: open)
-                    }
+        if isSending {
+            WorkingDial(size: 13).padding(.horizontal, 8)
+        } else if composer != nil {
+            TextButton(title: "Cancel") { send(.agentReplyCancel) }
+                // ends where the field below it does
+                .padding(.trailing, -10)
+        } else if let prompt = session.prompt {
+            HStack(spacing: 0) {
+                switch prompt {
+                case .permission:
+                    TextButton(title: "Deny") { send(.agentReplyBegin(session.id)) }
+                    PillButton(title: "Allow") { send(.agentReplySend(session.id, .allow)) }
+                case .plan:
+                    TextButton(title: "Revise") { send(.agentReplyBegin(session.id)) }
+                    PillButton(title: "Approve") { send(.agentReplySend(session.id, .allow)) }
+                case .question:
+                    PillButton(title: "Reply") { send(.agentReplyBegin(session.id)) }
                 }
             }
             .padding(.leading, 6)
         } else {
             // Opens the app like the rest of the row. Apart from it so the subagent count can sit between.
             Button(action: open) {
-                Group {
-                    if session.status.needsInput, session.host != nil {
-                        Text("Open")
-                            .font(.label(11, .semibold))
-                            .foregroundStyle(.black)
-                            .padding(.horizontal, 12)
-                            .frame(height: 23)
-                            .background(Palette.ink, in: Capsule())
-                    } else {
-                        Text(session.elapsed(at: now))
-                            .font(.label(11).monospacedDigit())
-                            .foregroundStyle(Palette.tertiary)
-                            .fixedSize()
-                    }
-                }
-                .padding(.leading, 9)
-                .frame(maxHeight: .infinity)
-                .contentShape(Rectangle())
+                let opens = session.status.needsInput && session.host != nil
+                Text(opens ? "Open" : session.elapsed(at: now))
+                    .font(.label(11).monospacedDigit())
+                    .foregroundStyle(opens ? Palette.secondary : Palette.tertiary)
+                    .fixedSize()
+                    .padding(.leading, 9)
+                    .frame(maxHeight: .infinity)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(Touch(hoverScale: 1))
             .accessibilityHidden(true)
         }
     }
-
-    private func compactIcon(_ glyph: Glyph, active: Bool, help: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            GlyphIcon(glyph, size: 11, pen: 1.7)
-                .foregroundStyle(active ? Palette.ink : Palette.secondary)
-                .frame(width: 23, height: 23)
-                .background(Circle().fill(active ? Palette.fillHover : Palette.fill))
-                .contentShape(Circle())
-        }
-        .buttonStyle(Touch(hoverScale: 1.08))
-        .help(help)
-        .accessibilityLabel(help)
-    }
 }
 
-private struct ReplyComposerView: View {
+/// Where the user types an answer, under the row it belongs to and in line with its text.
+private struct ReplyField: View {
     let session: AgentSession
+    let prompt: AgentPrompt
     let composer: AgentReplyComposer
     let send: (NotchEvent) -> Void
 
-    private var trimmed: String { composer.text.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var canSend: Bool { !composer.isSending && !trimmed.isEmpty }
     private var placeholder: String {
-        session.status == .permission ? "Reason for denying…" : "Reply to \(session.id.tool.name)…"
+        switch prompt {
+        case .permission: "What to do instead (optional)"
+        case .plan: "What to change"
+        case .question: "Reply to \(session.id.tool.name)"
+        }
     }
 
     private func submit() {
-        guard canSend else { return }
-        let decision: AgentReplyDecision = session.status == .permission ? .deny(trimmed) : .answer(trimmed)
+        guard !composer.isSending, let decision = prompt.decision(typed: composer.text) else { return }
         send(.agentReplySend(session.id, decision))
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if session.toolName == "ExitPlanMode" {
-                Button {
-                    send(.agentReplySend(session.id, .allow))
-                } label: {
-                    HStack(spacing: 4) {
-                        GlyphIcon(.check, size: 10, pen: 2)
-                        Text("Approve plan")
-                            .font(.label(11, .medium))
-                    }
-                    .foregroundStyle(Palette.ink)
-                    .padding(.horizontal, 9)
-                    .frame(height: 22)
-                    .background(Palette.fillHover, in: Capsule())
-                }
-                .buttonStyle(Touch(hoverScale: 1.04))
-                .disabled(composer.isSending)
-            }
-
-            ZStack(alignment: .topLeading) {
+        HStack(alignment: .bottom, spacing: 8) {
+            ComposerTextView(
+                text: Binding(get: { composer.text }, set: { send(.agentReplyTextChanged($0)) }),
+                isEditable: !composer.isSending,
+                onSubmit: submit,
+                onCancel: { send(.agentReplyCancel) }
+            )
+            .overlay(alignment: .topLeading) {
                 if composer.text.isEmpty {
                     Text(placeholder)
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.tertiary)
-                        .padding(.top, 2)
-                        .padding(.leading, 4)
                         .allowsHitTesting(false)
                 }
-                ComposerTextView(
-                    text: Binding(
-                        get: { composer.text },
-                        set: { send(.agentReplyTextChanged($0)) }
-                    ),
-                    isEditable: !composer.isSending,
-                    onSubmit: submit,
-                    onCancel: { send(.agentReplyCancel) }
-                )
-                .frame(height: 36)
             }
-
-            HStack(spacing: 6) {
-                if let error = composer.error {
-                    Text(error)
-                        .font(.label(10))
-                        .foregroundStyle(Palette.accent)
-                        .lineLimit(1)
-                    if session.host != nil {
-                        Button("Open") { send(.agentActivated(session.id)) }
-                            .buttonStyle(Touch(hoverScale: 1.04))
-                            .font(.label(10, .semibold))
-                            .foregroundStyle(Palette.ink)
-                    }
-                } else {
-                    Text("Esc to cancel")
-                        .font(.label(10))
-                        .foregroundStyle(Palette.tertiary)
-                }
-                Spacer()
-                Button(action: submit) {
-                    Group {
-                        if composer.isSending {
-                            WorkingDial(size: 12)
-                        } else {
-                            GlyphIcon(.arrowUp, size: 12, pen: 2)
-                                .foregroundStyle(canSend ? .black : Palette.tertiary)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .background(Circle().fill(canSend || composer.isSending ? Palette.ink : Palette.fillHover))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(Touch(hoverScale: 1.08))
-                .disabled(!canSend)
-                .help("Send reply")
-                .accessibilityLabel("Send reply")
-            }
+            .frame(height: 30)
+            .frame(maxHeight: .infinity)
+            PillButton(title: prompt == .permission ? "Deny" : "Send", action: submit)
+                .disabled(composer.isSending || prompt.decision(typed: composer.text) == nil)
+                .padding(.bottom, 6)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Palette.fill)
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(Palette.hairline, lineWidth: 1))
-        )
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .background(Palette.fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .opacity(composer.isSending ? 0.5 : 1)
+        .padding(.leading, 8 + AgentTile.side + AgentTile.gap)
+        .padding(.trailing, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 }
 
@@ -525,7 +441,8 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.font = .systemFont(ofSize: 12)
         textView.textColor = NSColor(white: 0.97, alpha: 1)
         textView.insertionPointColor = NSColor(white: 0.97, alpha: 1)
-        textView.textContainerInset = NSSize(width: 0, height: 2)
+        textView.textContainerInset = .zero
+        textView.textContainer?.lineFragmentPadding = 0
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
@@ -595,11 +512,13 @@ private final class ReplyNSTextView: NSTextView {
 
 /// Whose session it is, and how it stands: the agent's mark, with the status on its corner.
 private struct AgentTile: View {
+    static let side: CGFloat = 28
+    static let gap: CGFloat = 11
     let session: AgentSession
 
     var body: some View {
         AgentMark(tool: session.id.tool, size: 15)
-            .frame(width: 28, height: 28)
+            .frame(width: Self.side, height: Self.side)
             .background(Palette.fillHover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
                 StatusBadge(status: session.status)

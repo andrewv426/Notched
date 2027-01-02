@@ -144,7 +144,8 @@ public enum AgentListMetrics {
     public static let groupGap: CGFloat = 8
     public static let top: CGFloat = 4
     public static let bottom: CGFloat = 12
-    public static let composer: CGFloat = 88
+    /// The reply field under a row, with the gaps around it.
+    public static let composer: CGFloat = 54
     /// Taller lists scroll.
     static let maxBody: CGFloat = 236
 

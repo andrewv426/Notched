@@ -15,6 +15,24 @@ public enum AgentReplyDecision: Equatable, Sendable {
     case passthrough
 }
 
+/// What a waiting agent asks, and so which answers its row offers.
+public enum AgentPrompt: Equatable, Sendable {
+    case permission
+    case plan
+    case question
+
+    /// What sending `text` from the composer means. Nil when there is nothing to send. A permission can
+    /// be denied without a reason.
+    public func decision(typed text: String) -> AgentReplyDecision? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch self {
+        case .permission: return .deny(text.isEmpty ? nil : text)
+        case .plan: return text.isEmpty ? nil : .deny(text)
+        case .question: return text.isEmpty ? nil : .answer(text)
+        }
+    }
+}
+
 /// One reply the shell should deliver over the reply socket, once per `id`.
 public struct AgentReplyRequest: Equatable, Sendable {
     public let id: Int
@@ -117,7 +135,10 @@ public enum AgentReplyWire {
     }
 
     /// What `notched-agent` prints to stdout so the coding agent applies the user's decision.
-    public static func hookStdout(tool: AgentTool, kind: AgentReplyKind, decision: AgentReplyDecision) -> String? {
+    /// `payload` is what the hook was given: Claude Code runs an allowed plan without asking again only
+    /// when its input comes back with the decision.
+    public static func hookStdout(tool: AgentTool, kind: AgentReplyKind, decision: AgentReplyDecision,
+                                  payload: Data) -> String? {
         if case .passthrough = decision { return tool.hookReply }
         switch kind {
         case .permission:
@@ -132,14 +153,22 @@ public enum AgentReplyWire {
             struct Envelope: Encodable {
                 let hookSpecificOutput: Output
             }
-            let payload: Decision = switch decision {
+            let answer: Decision = switch decision {
             case .allow: Decision(behavior: "allow", message: nil)
             case .deny(let msg): Decision(behavior: "deny", message: nonEmpty(msg))
             case .answer(let msg): Decision(behavior: "deny", message: nonEmpty(msg))
             case .passthrough: Decision(behavior: "allow", message: nil)
             }
-            return encodeJSON(Envelope(hookSpecificOutput: Output(decision: payload)))
+            return encodeJSON(Envelope(hookSpecificOutput: Output(decision: answer)))
         case .question:
+            if case .allow = decision {
+                var output: [String: Any] = ["hookEventName": "PreToolUse", "permissionDecision": "allow"]
+                let hook = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+                output["updatedInput"] = hook?["tool_input"]
+                let data = try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": output],
+                                                       options: [.sortedKeys, .withoutEscapingSlashes])
+                return data.map { String(decoding: $0, as: UTF8.self) }
+            }
             struct Output: Encodable {
                 let hookEventName = "PreToolUse"
                 let permissionDecision: String
@@ -149,14 +178,12 @@ public enum AgentReplyWire {
                 let hookSpecificOutput: Output
             }
             let output: Output = switch decision {
-            case .allow:
-                Output(permissionDecision: "allow", permissionDecisionReason: nil)
             case .deny(let msg):
                 Output(permissionDecision: "deny", permissionDecisionReason: nonEmpty(msg))
             case .answer(let msg):
                 Output(permissionDecision: "deny",
                        permissionDecisionReason: nonEmpty(msg).map { "The user answered directly: \($0)" })
-            case .passthrough:
+            case .allow, .passthrough:
                 Output(permissionDecision: "allow", permissionDecisionReason: nil)
             }
             return encodeJSON(Envelope(hookSpecificOutput: output))

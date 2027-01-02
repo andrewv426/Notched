@@ -833,27 +833,43 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
     }
 
     @Test func hookStdoutFormatsPermissionQuestionAndPassthrough() {
-        #expect(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .passthrough) == nil)
-        #expect(AgentReplyWire.hookStdout(tool: .codex, kind: .permission, decision: .passthrough) == "{}")
+        let payload = Data(#"{"hook_event_name":"PreToolUse","tool_name":"ExitPlanMode","tool_input":{"plan":"Use v2"}}"#.utf8)
+        #expect(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .passthrough, payload: payload) == nil)
+        #expect(AgentReplyWire.hookStdout(tool: .codex, kind: .permission, decision: .passthrough, payload: payload) == "{}")
 
-        let allow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .allow))?["hookSpecificOutput"] as? [String: Any]
+        let allow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .allow, payload: payload))?["hookSpecificOutput"] as? [String: Any]
         #expect(allow?["hookEventName"] as? String == "PermissionRequest")
         #expect((allow?["decision"] as? [String: Any])?["behavior"] as? String == "allow")
 
-        let denyNoMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("   ")))?["hookSpecificOutput"] as? [String: Any]
+        let denyNoMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("   "), payload: payload))?["hookSpecificOutput"] as? [String: Any]
         let denyDecision = denyNoMsg?["decision"] as? [String: Any]
         #expect(denyDecision?["behavior"] as? String == "deny" && denyDecision?["message"] == nil)
 
-        let denyWithMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("use rg")))?["hookSpecificOutput"] as? [String: Any]
+        let denyWithMsg = json(AgentReplyWire.hookStdout(tool: .claude, kind: .permission, decision: .deny("use rg"), payload: payload))?["hookSpecificOutput"] as? [String: Any]
         #expect((denyWithMsg?["decision"] as? [String: Any])?["message"] as? String == "use rg")
 
-        let qAllow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .allow))?["hookSpecificOutput"] as? [String: Any]
+        let qAllow = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .allow, payload: payload))?["hookSpecificOutput"] as? [String: Any]
         #expect(qAllow?["hookEventName"] as? String == "PreToolUse")
         #expect(qAllow?["permissionDecision"] as? String == "allow")
+        #expect(qAllow?["updatedInput"] as? [String: String] == ["plan": "Use v2"], "Claude Code ignores an allowed plan without its input")
 
-        let qAnswer = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer("option B")))?["hookSpecificOutput"] as? [String: Any]
+        let qAnswer = json(AgentReplyWire.hookStdout(tool: .claude, kind: .question, decision: .answer("option B"), payload: payload))?["hookSpecificOutput"] as? [String: Any]
         #expect(qAnswer?["permissionDecision"] as? String == "deny")
         #expect(qAnswer?["permissionDecisionReason"] as? String == "The user answered directly: option B")
+    }
+
+    @Test func typedTextAnswersWhatTheAgentAsked() {
+        #expect(replyable("a", .permission).prompt == .permission)
+        #expect(replyable("a", .question, toolName: "ExitPlanMode").prompt == .plan)
+        #expect(replyable("a", .question, toolName: "AskUserQuestion").prompt == .question)
+        #expect(replyable("a", .permission, token: nil).prompt == nil)
+
+        #expect(AgentPrompt.permission.decision(typed: " ") == .deny(nil))
+        #expect(AgentPrompt.permission.decision(typed: "use rg ") == .deny("use rg"))
+        #expect(AgentPrompt.plan.decision(typed: " ") == nil)
+        #expect(AgentPrompt.plan.decision(typed: "keep v1") == .deny("keep v1"))
+        #expect(AgentPrompt.question.decision(typed: "") == nil)
+        #expect(AgentPrompt.question.decision(typed: "postgres") == .answer("postgres"))
     }
 
     @Test func composerPreservesDraftAndHandlesSendAndError() {

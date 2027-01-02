@@ -8,7 +8,6 @@ enum Glyph {
     case reset, previous, next
     case save, check, close, branch
     case key, question, alert
-    case external, arrowUp, reply
     case speaker, speakerLow, speakerOff
     case chevron
 
@@ -83,17 +82,6 @@ enum Glyph {
         case .alert:
             line((8, 2.75), (8, 9))
             dot(8, 12.75)
-        case .external:
-            line((4.5, 11.5), (11.5, 4.5))
-            line((6, 4.5), (11.5, 4.5), (11.5, 10))
-        case .arrowUp:
-            line((8, 12.75), (8, 3.25))
-            line((4, 7.25), (8, 3.25), (12, 7.25))
-        case .reply:
-            line((6.25, 4.5), (2.75, 8), (6.25, 11.5))
-            p.move(to: CGPoint(x: 2.75, y: 8))
-            p.addLine(to: CGPoint(x: 9.5, y: 8))
-            p.addQuadCurve(to: CGPoint(x: 13.25, y: 12), control: CGPoint(x: 13.25, y: 8))
         case .speaker:
             speakerBody()
             arc(7.6, 8, 2.9, -42, 42)
