@@ -68,7 +68,7 @@ public struct NotchGeometry: Equatable, Sendable {
     /// notch opens or closes; SwiftUI animates the shape inside it, and `ignoresMouseEvents` keeps
     /// the rest of the canvas click-through.
     public var canvas: CGRect {
-        NotchLayout.allCases.map(activeRect(for:)).reduce(panel(body: AgentListMetrics.maxBody)) { $0.union($1) }
+        NotchLayout.allCases.map(activeRect(for:)).reduce(panel(body: AgentListMetrics.maxWriting)) { $0.union($1) }
     }
 
     /// The open panel with `body` points below the notch, never shorter than the timer's.
@@ -137,21 +137,42 @@ public struct NotchGeometry: Equatable, Sendable {
 /// The Agents page's vertical rhythm. The domain sizes the panel with it and the page lays its rows
 /// out with it, so the two agree.
 public enum AgentListMetrics {
-    public static let row: CGFloat = 42
+    private static let row: CGFloat = 42
+    /// Each further line of a row's text.
+    private static let line: CGFloat = 14
     /// A subagent's row, under its session's.
     public static let subagent: CGFloat = 30
     public static let header: CGFloat = 24
     public static let groupGap: CGFloat = 8
     public static let top: CGFloat = 4
     public static let bottom: CGFloat = 12
+    /// Room for two written lines under a row. A third scrolls the list.
+    static let composer: CGFloat = 50
+    /// A suggested answer, with its explanation under it.
+    public static let choice: CGFloat = 36
     /// Taller lists scroll.
-    static let maxBody: CGFloat = 236
+    static let maxBody: CGFloat = 290
+    /// The same while the user answers, so a question and its choices fit at once.
+    static let maxWriting: CGFloat = 340
 
-    static func body(for groups: [AgentGroup]) -> CGFloat {
-        let rows = groups.reduce(0) { $0 + $1.sessions.count }
+    /// A row as tall as its text, up to two lines. The one being answered shows all of it.
+    public static func row(_ session: AgentSession, composer: AgentReplyComposer? = nil) -> CGFloat {
+        if session.status == .working { return row }
+        if session.status == .permission { return session.brief != nil && session.toolDetail != nil ? row + line : row }
+        let text = session.about(at: composer)
+        // what fits beside the widest pair of answers
+        let lines = (text.count + 39) / 40
+        return row + line * CGFloat(min(max(lines, 1), composer == nil ? 2 : 10) - 1)
+    }
+
+    static func body(for groups: [AgentGroup], composer: AgentReplyComposer? = nil) -> CGFloat {
+        let sessions = groups.flatMap(\.sessions)
+        func own(_ s: AgentSession) -> AgentReplyComposer? { composer?.session == s.id ? composer : nil }
+        let rows = sessions.reduce(0) { $0 + row($1, composer: own($1)) }
+        let choices = sessions.reduce(0) { $0 + (own($1).flatMap($1.question)?.choices.count ?? 0) }
         let subagents = groups.reduce(0) { $0 + $1.entries.reduce(0) { $0 + $1.shown.count } }
-        let height = top + bottom + CGFloat(groups.count) * header + CGFloat(rows) * row + CGFloat(subagents) * subagent
-            + CGFloat(max(groups.count - 1, 0)) * groupGap
-        return min(height, maxBody)
+        let height = top + bottom + CGFloat(groups.count) * header + rows + CGFloat(subagents) * subagent
+            + CGFloat(max(groups.count - 1, 0)) * groupGap + CGFloat(choices) * choice + (composer == nil ? 0 : Self.composer)
+        return min(height, composer == nil ? maxBody : maxWriting)
     }
 }

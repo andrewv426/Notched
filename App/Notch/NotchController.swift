@@ -8,6 +8,9 @@ import SwiftUI
 struct ShellOptions {
     /// Mouse monitors, screen-change and wake observers.
     var followsRealInput = true
+    /// Whether the panel may take the keyboard for a reply. A background test run never does: the user
+    /// is typing in another app.
+    var mayTakeKeyboard = true
     /// Whether clicking an agent row may bring another app to the front.
     var mayActivateApps = true
     /// Whether to read what is playing and the Mac's volume, and carry out media commands. A test
@@ -23,6 +26,9 @@ struct ShellOptions {
     /// Where agent hooks write. A test run points it at its own directory.
     var agentInbox = AgentInboxPath.directory(environment: ProcessInfo.processInfo.environment,
                                               home: FileManager.default.homeDirectoryForCurrentUser)
+    /// Local socket for inline agent replies. Nil in tests so they never open the user's real socket.
+    var agentReplySocket: String? = AgentReplySocket.defaultPath(environment: ProcessInfo.processInfo.environment,
+                                                                 home: FileManager.default.homeDirectoryForCurrentUser)
     /// Shows a dialog of the right-click menu and returns the button pressed. A test run answers it
     /// itself, so none reaches the screen.
     var ask: @MainActor (SetupDialog) async -> SetupDialog.Button = { await $0.run() }
@@ -76,6 +82,7 @@ final class NotchController {
     @ObservationIgnored private let alarm = DeadlineAlarm()
     @ObservationIgnored let focuser: Focuser
     @ObservationIgnored private(set) var inbox: AgentInbox?
+    @ObservationIgnored private(set) var replyServer: AgentReplyServer?
     @ObservationIgnored let artwork = ArtworkCache()
     @ObservationIgnored let setup: SetupMenu
     @ObservationIgnored private(set) var media: MediaSink?
@@ -115,6 +122,11 @@ final class NotchController {
         link = YtRustLink(path: options.followsRealMedia ? YtRustSocket.defaultPath : nil) { [weak self] id, reply in
             self?.send(.playlistReply(id, reply))
         }
+        let replyServer = AgentReplyServer(path: options.agentReplySocket) { [weak self] id, error in
+            self?.send(.agentReplyResult(id, error: error))
+        }
+        self.replyServer = replyServer
+        replyServer.start()
         mediaSource = source
         if options.followsRealSystem {
             sampler = SystemSampler { [weak self] in self?.send(.system($0)) }
@@ -154,6 +166,7 @@ final class NotchController {
 
     /// Ends the adapter process, which would otherwise outlive the app until its next write.
     func stop() {
+        replyServer?.stop()
         usageSampler?.stop()
         mediaSource?.stop()
         sampler?.stop()
@@ -181,10 +194,20 @@ final class NotchController {
         if panel.ignoresMouseEvents == state.capturesPointer {
             panel.ignoresMouseEvents = !state.capturesPointer
         }
+        if options.mayTakeKeyboard, panel.allowsKeyInput != state.acceptsKeyInput {
+            panel.allowsKeyInput = state.acceptsKeyInput
+            if state.acceptsKeyInput {
+                panel.makeKey()
+            } else if panel.isKeyWindow {
+                panel.orderOut(nil)
+                panel.orderFrontRegardless()
+            }
+        }
         alarm.arm(at: state.nextDeadline) { [weak self] in self?.send(.tick) }
         sampler?.reflect(state.statusPace)
         usageSampler?.reflect(state.usageRequest)
         focuser.reflect(state.agents.focusRequest)
+        replyServer?.reflect(state.agents.replyRequest)
         media?.reflect(state.media.request)
         link?.reflect(state.saving.request)
         setup.reflect(state.welcome?.request) { [weak self] in self?.send(.welcome(.hooksAdded($0))) }

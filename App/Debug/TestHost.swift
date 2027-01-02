@@ -17,7 +17,7 @@ import NotchedCore
 /// user's way on their own Mac:
 /// - the notch is a synthetic one on a screen 30 000 pt off-screen, so the panel can take the mouse
 ///   for a moment without ever sitting under the user's pointer;
-/// - the panel is transparent;
+/// - the panel is transparent, and never takes the keyboard, not even to write a reply;
 /// - App Nap is held off so the deadline alarm is not throttled.
 ///
 /// In the foreground (the Tart VM) the panel sits on the real screen, which there has no notch.
@@ -31,11 +31,12 @@ enum TestHost {
     static let isLiveMedia = isActive && environment["NOTCHED_SELFTEST_MEDIA"] == "live"
 
     static var shellOptions: ShellOptions {
-        ShellOptions(followsRealInput: false, mayActivateApps: false,
+        ShellOptions(followsRealInput: false, mayTakeKeyboard: !isBackground, mayActivateApps: false,
                      followsRealMedia: isLiveMedia && isVirtualMac, followsRealSystem: false,
                      t3: T3Store(database: output.appendingPathComponent("t3/statev2.sqlite")),
                      t3Enabled: false, saveT3Access: { t3Choices.append($0) },
                      agentInbox: output.appendingPathComponent("agents", isDirectory: true),
+                     agentReplySocket: nil,
                      ask: { dialogs.append($0); return answer },
                      hooksEnvironment: ["HOME": home.path, "NOTCHED_CODEX": codex.path], loginItems: loginItems,
                      isNew: !isLiveMedia, welcomed: { toursFinished += 1 })

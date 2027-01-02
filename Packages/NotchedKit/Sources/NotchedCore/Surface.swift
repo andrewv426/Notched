@@ -13,6 +13,8 @@ public struct Surface: Equatable, Sendable {
     public internal(set) var pointer: Pointer
     /// Open until something closes it by name: neither the pointer nor a click elsewhere does.
     private var isHeld = false
+    /// Open while typing a reply: pointer leaving does not close it, but clicking outside still does.
+    private var isComposing = false
 
     /// Leaving the open notch closes it after this long, so a slight overshoot does not.
     public static let grace: Duration = .milliseconds(450)
@@ -28,7 +30,7 @@ public struct Surface: Equatable, Sendable {
 
     /// While open with the pointer outside since `s`, the notch closes at `s + grace`.
     var deadline: Instant? {
-        if isOpen, !isHeld, case .outside(let s) = pointer { return s.advanced(by: Self.grace) }
+        if isOpen, !isHeld, !isComposing, case .outside(let s) = pointer { return s.advanced(by: Self.grace) }
         return nil
     }
 
@@ -43,6 +45,13 @@ public struct Surface: Equatable, Sendable {
         isOpen = inside || isHeld
     }
 
+    mutating func setComposing(_ composing: Bool, at now: Instant) {
+        if isComposing, !composing, case .outside = pointer {
+            pointer = .outside(since: now)
+        }
+        isComposing = composing
+    }
+
     mutating func hold() {
         isOpen = true
         isHeld = true
@@ -51,6 +60,7 @@ public struct Surface: Equatable, Sendable {
     mutating func close() {
         isOpen = false
         isHeld = false
+        isComposing = false
     }
 
     /// Closes the notch once the grace period has passed. Idempotent.

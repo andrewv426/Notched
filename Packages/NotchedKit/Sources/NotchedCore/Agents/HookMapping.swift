@@ -8,6 +8,9 @@ public struct HookInput: Equatable, Sendable {
     public let cwd: String?
     public let promptPreview: String?
     public let toolDetail: String?
+    /// What the event is about, in the agent's words: see `AgentRecord.brief`.
+    public let brief: String?
+    public let questions: [AgentQuestion]?
     /// The subagent the event is about. `sessionID` is then the session that started it.
     public let subagent: Subagent?
     /// A subagent this session's own event names (Claude Code's `Agent` tool result).
@@ -24,7 +27,8 @@ public struct HookInput: Equatable, Sendable {
     }
 
     public init(sessionID: String, event: HookEvent, cwd: String? = nil, subagent: Subagent? = nil,
-                launched: Subagent? = nil, promptPreview: String? = nil, toolDetail: String? = nil) {
+                launched: Subagent? = nil, promptPreview: String? = nil, toolDetail: String? = nil,
+                brief: String? = nil, questions: [AgentQuestion]? = nil) {
         self.sessionID = sessionID
         self.event = event
         self.cwd = cwd
@@ -32,6 +36,8 @@ public struct HookInput: Equatable, Sendable {
         self.launched = launched
         self.promptPreview = promptPreview
         self.toolDetail = toolDetail
+        self.brief = brief
+        self.questions = questions
     }
 }
 
@@ -106,13 +112,13 @@ extension HookInput {
                 Subagent(id: id, name: text("agent_type").flatMap { $0 == "default" ? nil : preview($0) })
             }
             let response = json["tool_response"] as? [String: Any]
-            if let id = response?["agentId"] as? String, let title = (response?["description"] as? String).flatMap(preview) {
+            if let id = response?["agentId"] as? String, let title = (response?["description"] as? String).flatMap({ preview($0) }) {
                 launched = Subagent(id: id, name: title)
             }
         case .cursor:
             if name == "subagentStart" || name == "subagentStop" {
                 subagent = text("subagent_id").map {
-                    Subagent(id: $0, name: (text("task") ?? text("subagent_type")).flatMap(preview))
+                    Subagent(id: $0, name: (text("task") ?? text("subagent_type")).flatMap { preview($0) })
                 }
                 session = text("parent_conversation_id") ?? session
             }
@@ -127,8 +133,60 @@ extension HookInput {
 
         let prompt = event == .prompt ? text(tool == .antigravity ? "lastUserInput" : "prompt") : nil
         let args = (tool == .antigravity ? toolCall?["args"] : json["tool_input"]) as? [String: Any]
+        let questions = event == .question("AskUserQuestion") ? questions(args) : nil
+        let brief: String? = switch event {
+        case .question: questions?.first?.text ?? (args?["plan"] as? String).flatMap(planSummary)
+        case .toolStarted, .toolFinished, .permission: (args?["description"] as? String).flatMap { preview($0) }
+        case .finished, .failed: text("last_assistant_message").flatMap(summary)
+        case .prompt, .ended: nil
+        }
         return HookInput(sessionID: session, event: event, cwd: cwd, subagent: subagent, launched: launched,
-                         promptPreview: prompt.flatMap(preview), toolDetail: event.toolName.flatMap { detail($0, args) })
+                         promptPreview: prompt.flatMap { preview($0) }, toolDetail: event.toolName.flatMap { detail($0, args) },
+                         brief: brief, questions: questions)
+    }
+
+    private static func questions(_ args: [String: Any]?) -> [AgentQuestion]? {
+        let asked = (args?["questions"] as? [[String: Any]] ?? []).compactMap { q -> AgentQuestion? in
+            guard let text = (q["question"] as? String).flatMap({ preview($0, limit: 400) }) else { return nil }
+            let choices = (q["options"] as? [[String: Any]] ?? []).compactMap { option -> AgentQuestion.Choice? in
+                guard let label = option["label"] as? String, !label.isEmpty else { return nil }
+                return .init(label: label, detail: (option["description"] as? String).flatMap { preview($0, limit: 200) })
+            }
+            return AgentQuestion(text: text, choices: choices, takesSeveral: q["multiSelect"] as? Bool ?? false)
+        }
+        return asked.isEmpty ? nil : asked
+    }
+
+    /// The first thing a message says, without its Markdown. Agents open with the outcome.
+    private static func summary(_ markdown: String) -> String? {
+        let (heading, prose) = opening(of: markdown)
+        return (prose ?? heading).flatMap { preview($0, limit: 160) }
+    }
+
+    /// A plan's title, and how it starts.
+    private static func planSummary(_ markdown: String) -> String? {
+        let (heading, prose) = opening(of: markdown)
+        return preview([heading, prose].compactMap { $0 }.joined(separator: ": "), limit: 160)
+    }
+
+    private static func opening(of markdown: String) -> (heading: String?, prose: String?) {
+        var heading: String?, isCode = false
+        for raw in markdown.prefix(6000).split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") { isCode.toggle(); continue }
+            // code, pictures, tables and rules say nothing in one line
+            if isCode || line.hasPrefix("![") || line.hasPrefix("|") || !line.contains(where: \.isLetter) { continue }
+            let plain = line
+                .replacing(/^(?:[-*+>]|\d+[.)])\s+/, with: "")
+                .replacing(/\[([^\]]*)\]\([^)]*\)/) { String($0.1) }
+                .replacing("**", with: "").replacing("`", with: "")
+            if line.hasPrefix("#") {
+                heading = heading ?? plain.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+            } else {
+                return (heading, plain)
+            }
+        }
+        return (heading, nil)
     }
 
     private static func detail(_ tool: String, _ args: [String: Any]?) -> String? {
@@ -148,13 +206,13 @@ extension HookInput {
         return nil
     }
 
-    private static func preview(_ text: String) -> String? {
+    private static func preview(_ text: String, limit: Int = 120) -> String? {
         var line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty else { return nil }
         // a pasted file can be long, and the agent waits for this
         line = redacted(String(line.prefix(1000)))
-        let prefix = line.prefix(119)
-        if line.count <= 120 { return line }
+        let prefix = line.prefix(limit - 1)
+        if line.count <= limit { return line }
         let end = prefix.lastIndex(of: " ") ?? prefix.endIndex
         return String(prefix[..<end]) + "…"
     }
@@ -311,7 +369,8 @@ public enum HookMapping {
             }
         }
         let own = HookInput(sessionID: subagent.id, event: input.event, cwd: input.cwd, subagent: subagent,
-                            promptPreview: input.promptPreview, toolDetail: input.toolDetail)
+                            promptPreview: input.promptPreview, toolDetail: input.toolDetail,
+                            brief: input.brief, questions: input.questions)
         var record = next(own, previous: child, context: context, wallNow: wallNow)
         record?.parent = input.sessionID
         record?.name = child?.name ?? subagent.name
@@ -337,7 +396,9 @@ public enum HookMapping {
             return record
         case .status(let status):
             // A permission notification names no tool; the permission it announces is for the tool just started.
-            let toolName = input.event.toolName ?? (status == .permission ? previous?.toolName : nil)
+            // A question's notification names nothing either, and comes while the question is still open.
+            let repeats = status.needsInput && input.event.toolName == nil && previous?.status == status
+            let toolName = input.event.toolName ?? (status == .permission || repeats ? previous?.toolName : nil)
             let sameTool = toolName != nil && toolName == previous?.toolName
             return AgentRecord(
                 tool: context.tool, session: input.sessionID, cwd: input.cwd ?? previous?.cwd,
@@ -347,7 +408,10 @@ public enum HookMapping {
                 pid: context.pid, pidStart: context.pidStart, host: context.host ?? previous?.host,
                 promptPreview: input.event == .prompt ? input.promptPreview : previous?.promptPreview,
                 toolDetail: input.toolDetail ?? (sameTool ? previous?.toolDetail : nil),
-                parent: previous?.parent, name: previous?.name)
+                parent: previous?.parent, name: previous?.name,
+                replyToken: repeats ? previous?.replyToken : nil,
+                brief: input.brief ?? (repeats || (status == .permission && sameTool) ? previous?.brief : nil),
+                questions: input.questions ?? (repeats ? previous?.questions : nil))
         }
     }
 }

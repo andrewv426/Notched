@@ -94,23 +94,23 @@ snippet() {
   case $1 in
     claude)
       "$JQ" -n --arg c "$(command_for claude)" '
-        def entry: {type: "command", command: $c, timeout: 5};
-        def any_tool: [{matcher: "*", hooks: [entry]}];
-        def always: [{hooks: [entry]}];
+        def entry(t): {type: "command", command: $c, timeout: t};
+        def any_tool(t): [{matcher: "*", hooks: [entry(t)]}];
+        def always: [{hooks: [entry(5)]}];
         {hooks: {
-          UserPromptSubmit: always, PreToolUse: any_tool, PermissionRequest: any_tool,
-          PostToolUse: any_tool, PostToolUseFailure: any_tool, Notification: always,
+          UserPromptSubmit: always, PreToolUse: any_tool(120), PermissionRequest: any_tool(120),
+          PostToolUse: any_tool(5), PostToolUseFailure: any_tool(5), Notification: always,
           SubagentStart: always, SubagentStop: always, Stop: always, StopFailure: always, SessionEnd: always
         }}' ;;
     codex)
       # Codex caps a SessionEnd hook at 3 s.
       "$JQ" -n --arg c "$(command_for codex)" '
         def entry(t): {type: "command", command: $c, timeout: t};
-        def any_tool: [{matcher: "*", hooks: [entry(5)]}];
+        def any_tool(t): [{matcher: "*", hooks: [entry(t)]}];
         def always: [{hooks: [entry(5)]}];
         {hooks: {
-          UserPromptSubmit: always, PreToolUse: any_tool, PermissionRequest: any_tool,
-          PostToolUse: any_tool, SubagentStart: always, SubagentStop: always, Stop: always, Interrupt: [{hooks: [entry(3)]}],
+          UserPromptSubmit: always, PreToolUse: any_tool(5), PermissionRequest: any_tool(120),
+          PostToolUse: any_tool(5), SubagentStart: always, SubagentStop: always, Stop: always, Interrupt: [{hooks: [entry(3)]}],
           SessionEnd: [{hooks: [entry(3)]}]
         }}' ;;
     cursor)
