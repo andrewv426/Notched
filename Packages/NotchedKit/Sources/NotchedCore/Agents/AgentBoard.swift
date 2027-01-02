@@ -140,6 +140,7 @@ public struct AgentBoard: Equatable, Sendable {
     private struct PendingReply: Equatable, Sendable {
         let id: Int
         let token: String
+        let answer: AgentAnswer?
     }
 
     private struct DraftKey: Hashable, Sendable {
@@ -156,6 +157,9 @@ public struct AgentBoard: Equatable, Sendable {
     enum Notice: Equatable, Sendable {
         /// A needs-input status the user dismissed: listed, but off the wings.
         case seen
+        /// A prompt the user answered from Notched: listed in its place until the agent moves on, but
+        /// off the wings. The token tells it from a later prompt of the same status.
+        case answered(AgentAnswer, token: String)
         /// Hidden until the status changes.
         case cleared
     }
@@ -208,7 +212,8 @@ public struct AgentBoard: Equatable, Sendable {
             marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .cleared)
         }
         let tokens = Dictionary(sessions.compactMap { s in s.replyToken.map { (s.id, $0) } }, uniquingKeysWith: { a, _ in a })
-        sending = sending.filter { tokens[$0.key] == $0.value.token }
+        // the helper drops the token once it has the answer, which can be before the server reports it sent
+        sending = sending.filter { current[$0.key] != nil && (tokens[$0.key] ?? $0.value.token) == $0.value.token }
         drafts = drafts.filter { key, _ in current[key.session]?.1 == key.stamp }
         if let c = composer {
             let live = listed(c.session)
@@ -261,7 +266,7 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     mutating func beginReply(_ id: AgentSessionID) {
-        guard let s = listed(id), s.canReply, let token = s.replyToken else { return }
+        guard let s = listed(id), prompt(of: s) != nil, let token = s.replyToken else { return }
         if composer?.session == id, composer?.token == token { return }
         let text = drafts[DraftKey(session: id, stamp: s.stamp)] ?? ""
         composer = AgentReplyComposer(session: id, token: token, stamp: s.stamp, text: text, isSending: isSending(s))
@@ -281,10 +286,10 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     mutating func sendReply(_ id: AgentSessionID, decision: AgentReplyDecision) {
-        guard let s = listed(id), s.canReply, let token = s.replyToken, !isSending(s) else { return }
+        guard let s = listed(id), let prompt = prompt(of: s), let token = s.replyToken, !isSending(s) else { return }
         if case .answer(let msg) = decision, msg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
         let reqID = emitReply(session: id, token: token, decision: decision)
-        sending[id] = PendingReply(id: reqID, token: token)
+        sending[id] = PendingReply(id: reqID, token: token, answer: prompt.answer(decision))
         if var c = composer, c.session == id, c.token == token {
             c.isSending = true
             c.error = nil
@@ -304,6 +309,9 @@ public struct AgentBoard: Equatable, Sendable {
                 composer = c
             }
         } else {
+            if let answer = match.value.answer, let s = listed(sessionID), s.status.needsInput {
+                marks[s.id] = Mark(status: s.status, stamp: s.stamp, notice: .answered(answer, token: token))
+            }
             if let c = composer, c.session == sessionID, c.token == token {
                 drafts.removeValue(forKey: DraftKey(session: sessionID, stamp: c.stamp))
                 composer = nil
@@ -321,9 +329,9 @@ public struct AgentBoard: Equatable, Sendable {
 
     private mutating func passthroughIfWaiting(_ s: AgentSession) {
         if composer?.session == s.id { composer = nil }
-        guard let token = s.replyToken, !isSending(s) else { return }
+        guard prompt(of: s) != nil, let token = s.replyToken, !isSending(s) else { return }
         let reqID = emitReply(session: s.id, token: token, decision: .passthrough)
-        sending[s.id] = PendingReply(id: reqID, token: token)
+        sending[s.id] = PendingReply(id: reqID, token: token, answer: nil)
     }
 
     // MARK: Projections
@@ -390,6 +398,14 @@ public struct AgentBoard: Equatable, Sendable {
     /// Whether the user has dismissed this session's current status.
     public func isDismissed(_ s: AgentSession) -> Bool { notice(s) != nil }
 
+    /// What the user answered to this session's current prompt.
+    public func answer(to s: AgentSession) -> AgentAnswer? {
+        if case .answered(let answer, _) = notice(s) { answer } else { nil }
+    }
+
+    /// What this session still asks that can be answered from Notched.
+    public func prompt(of s: AgentSession) -> AgentPrompt? { answer(to: s) == nil ? s.prompt : nil }
+
     /// Whether a reply for this session's current prompt is in flight.
     public func isSending(_ s: AgentSession) -> Bool {
         guard let pending = sending[s.id], let token = s.replyToken else { return false }
@@ -402,7 +418,9 @@ public struct AgentBoard: Equatable, Sendable {
     }
 
     private func notice(_ s: AgentSession) -> Notice? {
-        marks[s.id].flatMap { $0.status == s.status && $0.stamp == s.stamp ? $0.notice : nil }
+        guard let mark = marks[s.id], mark.status == s.status, mark.stamp == s.stamp else { return nil }
+        if case .answered(_, let token) = mark.notice, let current = s.replyToken, current != token { return nil }
+        return mark.notice
     }
 
     private func expiry(of s: AgentSession) -> Instant? {
@@ -415,7 +433,8 @@ public struct AgentBoard: Equatable, Sendable {
 
     private func rank(_ s: AgentSession) -> Int {
         switch s.status {
-        case .permission, .question: return notice(s) == nil ? 0 : 3
+        // an answered row keeps its place, or the next row's Allow would slide under the pointer
+        case .permission, .question: return notice(s) == nil || answer(to: s) != nil ? 0 : 3
         case .failed: return 1
         case .done: return 2
         case .working: return 4

@@ -910,7 +910,38 @@ private func launched() -> NotchState { NotchState(geometry: geometry, now: t0) 
         #expect(s.agents.composer == nil && !s.acceptsKeyInput)
 
         s.reduce(.agentReplyBegin(id("a")), at: secs(12))
-        #expect(s.agents.composer?.text == "")
+        #expect(s.agents.composer == nil, "an answered question takes no second answer")
+    }
+
+    @Test func anAnsweredPromptStopsAskingUntilTheNextOne() {
+        var s = launched()
+        let newer = replyable("b", .permission, token: "tok-b", since: 2, at: 2)
+        s.reduce(.agents([newer, replyable("a", .permission, token: "tok-a")]), at: secs(2))
+        s.reduce(.pointerDown(onNotch), at: secs(3))
+        s.reduce(.agentReplySend(id("b"), .allow), at: secs(4))
+        #expect(s.agents.answer(to: newer) == nil, "not before it has arrived")
+        s.reduce(.agentReplyResult(1, error: nil), at: secs(5))
+        #expect(s.agents.answer(to: newer) == .allowed && s.agents.prompt(of: newer) == nil)
+        #expect(s.agents.visible.map(\.id) == [id("b"), id("a")], "rows keep their place under the pointer")
+        #expect(s.agents.attention.map(\.id) == [id("a")])
+
+        // the helper drops the token once the agent has the answer
+        let delivered = replyable("b", .permission, token: nil, since: 2, at: 6)
+        s.reduce(.agents([delivered]), at: secs(6))
+        #expect(s.agents.answer(to: delivered) == .allowed && s.agents.attention.isEmpty)
+
+        // or even before Notched hears that the answer arrived
+        var early = launched()
+        early.reduce(.agents([newer]), at: secs(2))
+        early.reduce(.agentReplySend(id("b"), .allow), at: secs(4))
+        early.reduce(.agents([delivered]), at: secs(6))
+        early.reduce(.agentReplyResult(1, error: nil), at: secs(6))
+        #expect(early.agents.answer(to: delivered) == .allowed)
+
+        // a second prompt can follow without the status changing in between
+        let next = replyable("b", .permission, token: "tok-c", since: 2, at: 7)
+        s.reduce(.agents([next]), at: secs(7))
+        #expect(s.agents.prompt(of: next) == .permission && s.agents.attention.map(\.id) == [id("b")])
     }
 
     @Test func activateAndDismissEmitPassthroughWhenWaiting() {

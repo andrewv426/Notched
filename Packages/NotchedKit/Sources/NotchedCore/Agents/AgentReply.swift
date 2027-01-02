@@ -31,6 +31,23 @@ public enum AgentPrompt: Equatable, Sendable {
         case .question: return text.isEmpty ? nil : .answer(text)
         }
     }
+
+    /// How the prompt stands once `decision` has reached the agent. Nil for one handed back to its app.
+    func answer(_ decision: AgentReplyDecision) -> AgentAnswer? {
+        switch (self, decision) {
+        case (_, .passthrough): nil
+        case (.question, _): .replied
+        case (.plan, .allow): .approved
+        case (.plan, _): .sentBack
+        case (.permission, .allow): .allowed
+        case (.permission, _): .denied
+        }
+    }
+}
+
+/// What the user told an agent from Notched.
+public enum AgentAnswer: Equatable, Sendable {
+    case allowed, denied, approved, sentBack, replied
 }
 
 /// One reply the shell should deliver over the reply socket, once per `id`.

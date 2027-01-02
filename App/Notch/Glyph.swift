@@ -132,6 +132,23 @@ struct GlyphIcon: View {
     }
 }
 
+/// A glyph that writes itself when it appears.
+struct DrawnGlyph: View {
+    let glyph: Glyph
+    let size: CGFloat
+    let pen: CGFloat
+    @State private var isDrawn = false
+
+    var body: some View {
+        GlyphShape(glyph: glyph)
+            .trim(to: isDrawn ? 1 : 0)
+            .stroke(style: StrokeStyle(lineWidth: pen * size / 16, lineCap: .round, lineJoin: .round))
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+            .onAppear { withAnimation(Motion.draw.delay(0.12)) { isDrawn = true } }
+    }
+}
+
 /// Each agent's own logo, in one colour.
 struct AgentMark: View {
     let tool: AgentTool

@@ -466,6 +466,14 @@ enum SelfTest {
             controller.send(.agentReplyResult(req.id, error: nil))
         }
         check(!state.acceptsKeyInput && !panel.allowsKeyInput, "sending a reply releases key input")
+        let permID = AgentSessionID(tool: .claude, session: "ask-perm")
+        controller.send(.agentReplySend(permID, .allow))
+        if let req = state.agents.replyRequest {
+            controller.send(.agentReplyResult(req.id, error: nil))
+        }
+        check(state.agents.attention.allSatisfy { $0.id != permID && $0.id != planID }, "answered prompts stop asking")
+        await pause(1)
+        _ = snapshot("10i-agent-answered")
         controller.send(.pointerDown(farAway))
         for name in ["ask-perm", "ask-plan", "ask-question"] {
             try? FileManager.default.removeItem(at: inbox.directory.appendingPathComponent("claude-\(name).json"))

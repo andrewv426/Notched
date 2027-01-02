@@ -21,6 +21,11 @@ enum Motion {
     static let close = Animation.spring(response: 0.32, dampingFraction: 0.95)
     /// Pages, selections, rows: anything that moves inside the open notch.
     static let swap = Animation.spring(response: 0.36, dampingFraction: 0.84)
+    /// What gives way is gone before what replaces it, or a row sliding into its place, gets there.
+    static let leave = Animation.easeOut(duration: 0.09)
+    static let arrive = swap.delay(0.07)
+    /// A line or a glyph that is drawn rather than shown.
+    static let draw = Animation.spring(response: 0.55, dampingFraction: 0.92)
     static let touch = Animation.spring(response: 0.22, dampingFraction: 0.7)
 }
 
@@ -94,6 +99,34 @@ struct PageSlide: Transition {
             .opacity(phase.isIdentity ? 1 : 0)
             .blur(radius: phase.isIdentity || reduceMotion ? 0 : 6)
             .offset(x: reduceMotion ? 0 : -phase.value * (travel.forward ? 36 : -36))
+    }
+}
+
+/// A line drawn from its start when it arrives, and carried off past its end when it leaves.
+struct DrawnLine: Transition {
+    // Reduce Motion would make this a fade. A hairline drawn in place moves nothing across the screen.
+    static let properties = TransitionProperties(hasMotion: false)
+    /// Outside the line, so that it starts where the text does.
+    let margins: EdgeInsets
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .scaleEffect(x: phase.isIdentity ? 1 : 0, anchor: phase == .didDisappear ? .trailing : .leading)
+            .animation(phase == .didDisappear ? .easeIn(duration: 0.14) : Motion.draw, value: phase)
+            .padding(margins)
+    }
+}
+
+/// Words that take the place of others: the old ones go first, and the new ones come into focus.
+struct HandOver: Transition {
+    // it fades in place, as Reduce Motion would have it
+    static let properties = TransitionProperties(hasMotion: false)
+
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        content
+            .opacity(phase.isIdentity ? 1 : 0)
+            .blur(radius: phase == .willAppear ? 4 : 0)
+            .animation(phase == .didDisappear ? Motion.leave : Motion.arrive, value: phase)
     }
 }
 

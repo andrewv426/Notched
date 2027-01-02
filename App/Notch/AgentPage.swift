@@ -46,9 +46,26 @@ private extension AgentGroup.Kind {
     }
 }
 
+private extension AgentAnswer {
+    var title: String {
+        switch self {
+        case .allowed: "Allowed"
+        case .denied: "Denied"
+        case .approved: "Approved"
+        case .sentBack: "Sent back"
+        case .replied: "Replied"
+        }
+    }
+
+    var glyph: Glyph { self == .denied ? .close : .check }
+}
+
 struct AgentPage: View {
     let agents: AgentBoard
     let send: (NotchEvent) -> Void
+
+    /// While the user writes to one agent, the rest of the page steps back.
+    private func recedes(_ id: AgentSessionID?) -> Bool { agents.composer.map { $0.session != id } ?? false }
 
     var body: some View {
         let groups = agents.groups
@@ -59,46 +76,77 @@ struct AgentPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: AgentListMetrics.groupGap) {
-                        ForEach(groups) { group in
-                            VStack(alignment: .leading, spacing: 0) {
-                                header(group.kind).frame(height: AgentListMetrics.header)
-                                ForEach(group.entries) { entry in
-                                    let session = entry.session
-                                    let composer = agents.composer?.session == session.id ? agents.composer : nil
-                                    AgentRow(session: session, entry: entry, now: .now,
-                                             dismissable: session.status != .working && !agents.isDismissed(session),
-                                             isSending: agents.isSending(session), composer: composer, send: send)
-                                        .frame(height: AgentListMetrics.row)
-                                        .transition(.blurReplace)
-                                    if let composer, let prompt = session.prompt {
-                                        ReplyField(session: session, prompt: prompt, composer: composer, send: send)
-                                            .frame(height: AgentListMetrics.composer)
+                ScrollViewReader { scroller in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: AgentListMetrics.groupGap) {
+                            ForEach(groups) { group in
+                                VStack(alignment: .leading, spacing: 0) {
+                                    header(group.kind)
+                                        .frame(height: AgentListMetrics.header)
+                                        .recede(recedes(nil))
+                                    ForEach(group.entries) { entry in
+                                        let session = entry.session
+                                        let composer = agents.composer?.session == session.id ? agents.composer : nil
+                                        AgentRow(session: session, entry: entry, now: .now, stage: stage(of: session),
+                                                 dismissable: session.status != .working && !agents.isDismissed(session),
+                                                 error: composer?.error, send: send)
+                                            .frame(height: AgentListMetrics.row)
+                                            .recede(recedes(session.id))
                                             .transition(.blurReplace)
-                                    }
-                                    ForEach(entry.shown) { child in
-                                        SubagentRow(session: child, now: .now,
-                                                    dismissable: child.status.needsInput && !agents.isDismissed(child),
-                                                    open: { send(.agentActivated(child.id)) },
-                                                    dismiss: { send(.agentDismissed(child.id)) })
-                                            .frame(height: AgentListMetrics.subagent)
-                                            .transition(.blurReplace)
+                                        if let composer, let prompt = agents.prompt(of: session) {
+                                            ReplyField(session: session, prompt: prompt, composer: composer, send: send)
+                                                .padding(.top, 2)
+                                                .padding(.bottom, 4)
+                                                .padding(.leading, AgentTile.textInset)
+                                                .padding(.trailing, 8)
+                                                .transition(HandOver())
+                                            Rectangle()
+                                                .fill(composer.text.isEmpty ? Palette.unlit : Palette.secondary)
+                                                .frame(height: 1)
+                                                .transition(DrawnLine(margins: EdgeInsets(top: 0, leading: AgentTile.textInset, bottom: 0, trailing: 8)))
+                                            Color.clear
+                                                .frame(height: 9)
+                                                .id(Self.replyEnd)
+                                        }
+                                        ForEach(entry.shown) { child in
+                                            SubagentRow(session: child, now: .now,
+                                                        dismissable: child.status.needsInput && !agents.isDismissed(child),
+                                                        open: { send(.agentActivated(child.id)) },
+                                                        dismiss: { send(.agentDismissed(child.id)) })
+                                                .frame(height: AgentListMetrics.subagent)
+                                                .recede(recedes(child.id))
+                                                .transition(.blurReplace)
+                                        }
                                     }
                                 }
+                                .transition(.blurReplace)
                             }
-                            .transition(.blurReplace)
                         }
+                        .padding(.horizontal, 12)
+                        .padding(.top, AgentListMetrics.top)
+                        .padding(.bottom, AgentListMetrics.bottom)
+                        .animation(Motion.swap, value: groups)
+                        .animation(Motion.swap, value: agents.composer?.session)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, AgentListMetrics.top)
-                    .padding(.bottom, AgentListMetrics.bottom)
-                    .animation(Motion.swap, value: groups)
-                    .animation(Motion.swap, value: agents.composer?.session)
+                    .scrollIndicators(.never)
+                    .onChange(of: agents.composer?.session) { _, session in
+                        guard session != nil else { return }
+                        // the field is laid out after this change
+                        Task { withAnimation(Motion.swap) { scroller.scrollTo(Self.replyEnd) } }
+                    }
                 }
-                .scrollIndicators(.never)
             }
         }
+    }
+
+    private static let replyEnd = "reply end"
+
+    private func stage(of session: AgentSession) -> AgentRow.Stage {
+        if let answer = agents.answer(to: session) { return .answered(answer) }
+        guard let prompt = agents.prompt(of: session) else { return .idle }
+        if agents.isSending(session) { return .sending }
+        guard let composer = agents.composer, composer.session == session.id else { return .asking(prompt) }
+        return .writing(prompt, prompt.decision(typed: composer.text))
     }
 
     private func header(_ kind: AgentGroup.Kind) -> some View {
@@ -214,41 +262,34 @@ private struct SubagentRow: View {
     }
 }
 
-/// A row has at most one pill, and it answers the agent from here. Anything else is plain text.
-private struct PillButton: View {
+private extension View {
+    func recede(_ isBehind: Bool) -> some View {
+        opacity(isBehind ? 0.32 : 1).animation(.easeOut(duration: 0.28), value: isBehind)
+    }
+}
+
+/// An answer in a row, as a word. The main one is lit; the other lights up under the pointer.
+private struct WordButton: View {
     let title: String
+    var isMain = false
     let action: () -> Void
+    @State private var hovering = false
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.label(11, .semibold))
-                .foregroundStyle(isEnabled ? .black : Palette.tertiary)
-                .padding(.horizontal, 11)
-                .frame(height: 23)
-                .background(isEnabled ? Palette.ink : Palette.fillHover, in: Capsule())
-                .fixedSize()
-        }
-        .buttonStyle(Touch(hoverScale: 1.04))
-    }
-}
-
-private struct TextButton: View {
-    let title: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(.label(11))
-                .foregroundStyle(Palette.secondary)
-                .padding(.horizontal, 10)
+                .font(.label(12, isMain ? .semibold : .medium))
+                .foregroundStyle(!isEnabled ? Palette.unlit : isMain || hovering ? Palette.ink : Palette.tertiary)
+                .padding(.horizontal, 8)
                 .fixedSize()
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(Touch(hoverScale: 1.04))
+        .buttonStyle(Touch(hoverScale: 1.05))
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(.easeOut(duration: 0.2), value: isEnabled)
     }
 }
 
@@ -256,14 +297,35 @@ private struct AgentRow: View {
     let session: AgentSession
     let entry: AgentEntry
     let now: Instant
+    let stage: Stage
     let dismissable: Bool
-    let isSending: Bool
-    let composer: AgentReplyComposer?
+    let error: String?
     let send: (NotchEvent) -> Void
     @State private var hovering = false
 
+    /// How far the user is with what the agent asks.
+    enum Stage: Equatable {
+        case idle
+        case asking(AgentPrompt)
+        /// With what Return would send, if anything.
+        case writing(AgentPrompt, AgentReplyDecision?)
+        case sending
+        case answered(AgentAnswer)
+
+        /// What the row's words change with. Typing is not a change.
+        var step: Int {
+            switch self {
+            case .idle: 0
+            case .asking: 1
+            case .writing: 2
+            case .sending: 3
+            case .answered: 4
+            }
+        }
+    }
+
     /// A prompt that can be answered here goes away when it is answered, or when its app takes it back.
-    private var showsDismiss: Bool { dismissable && session.prompt == nil }
+    private var showsDismiss: Bool { dismissable && stage == .idle }
 
     private func open() { send(.agentActivated(session.id)) }
 
@@ -279,16 +341,18 @@ private struct AgentRow: View {
         .padding(.leading, 8)
         .padding(.trailing, showsDismiss ? 2 : 8)
         .frame(maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.fill.opacity(hovering ? 1 : 0)))
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Palette.fill.opacity(hovering && stage.step != 2 ? 1 : 0)))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
+        .animation(Motion.swap, value: stage.step)
+        .animation(Motion.swap, value: error)
     }
 
     private var row: some View {
-        let isCommand = session.status == .permission && session.toolDetail != nil && composer?.error == nil
+        let isCommand = session.status == .permission && session.toolDetail != nil && error == nil
         return Button(action: open) {
             HStack(spacing: AgentTile.gap) {
-                AgentTile(session: session)
+                AgentTile(session: session, stage: stage)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(session.project)
@@ -302,11 +366,13 @@ private struct AgentRow: View {
                             .foregroundStyle(Palette.tertiary)
                         }
                     }
-                    Text(composer?.error ?? session.detail)
+                    Text(error ?? session.detail)
                         .font(.system(size: 11, design: isCommand ? .monospaced : .default))
                         // both ends of a command matter to whoever allows it
                         .truncationMode(isCommand ? .middle : .tail)
-                        .foregroundStyle(session.status == .failed || composer?.error != nil ? Palette.accent : Palette.secondary)
+                        .foregroundStyle(session.status == .failed || error != nil ? Palette.accent : Palette.secondary)
+                        .id(error)
+                        .transition(HandOver())
                 }
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -319,34 +385,50 @@ private struct AgentRow: View {
         .accessibilityValue(session.elapsed(at: now))
     }
 
-    @ViewBuilder
     private var trailing: some View {
-        if isSending {
-            WorkingDial(size: 13).padding(.horizontal, 8)
-        } else if composer != nil {
-            TextButton(title: "Cancel") { send(.agentReplyCancel) }
-                // ends where the field below it does
-                .padding(.trailing, -10)
-        } else if let prompt = session.prompt {
-            HStack(spacing: 0) {
+        // the words of one step give way to the next in the same place
+        ZStack(alignment: .trailing) { words.id(stage.step).transition(HandOver()) }
+    }
+
+    @ViewBuilder
+    private var words: some View {
+        switch stage {
+        case .asking(let prompt):
+            HStack(spacing: 4) {
                 switch prompt {
                 case .permission:
-                    TextButton(title: "Deny") { send(.agentReplyBegin(session.id)) }
-                    PillButton(title: "Allow") { send(.agentReplySend(session.id, .allow)) }
+                    WordButton(title: "Deny") { send(.agentReplyBegin(session.id)) }
+                    WordButton(title: "Allow", isMain: true) { send(.agentReplySend(session.id, .allow)) }
                 case .plan:
-                    TextButton(title: "Revise") { send(.agentReplyBegin(session.id)) }
-                    PillButton(title: "Approve") { send(.agentReplySend(session.id, .allow)) }
+                    WordButton(title: "Revise") { send(.agentReplyBegin(session.id)) }
+                    WordButton(title: "Approve", isMain: true) { send(.agentReplySend(session.id, .allow)) }
                 case .question:
-                    PillButton(title: "Reply") { send(.agentReplyBegin(session.id)) }
+                    WordButton(title: "Reply", isMain: true) { send(.agentReplyBegin(session.id)) }
                 }
             }
-            .padding(.leading, 6)
-        } else {
+            .padding(.trailing, -8)
+        case .writing(let prompt, let decision):
+            HStack(spacing: 4) {
+                WordButton(title: "Cancel") { send(.agentReplyCancel) }
+                WordButton(title: prompt == .permission ? "Deny" : "Send", isMain: true) {
+                    if let decision { send(.agentReplySend(session.id, decision)) }
+                }
+                .disabled(decision == nil)
+            }
+            .padding(.trailing, -8)
+        case .sending:
+            EmptyView()
+        case .answered(let answer):
+            Text(answer.title)
+                .font(.label(12))
+                .foregroundStyle(Palette.tertiary)
+                .fixedSize()
+        case .idle:
             // Opens the app like the rest of the row. Apart from it so the subagent count can sit between.
             Button(action: open) {
                 let opens = session.status.needsInput && session.host != nil
                 Text(opens ? "Open" : session.elapsed(at: now))
-                    .font(.label(11).monospacedDigit())
+                    .font(opens ? .label(12) : .label(11).monospacedDigit())
                     .foregroundStyle(opens ? Palette.secondary : Palette.tertiary)
                     .fixedSize()
                     .padding(.leading, 9)
@@ -359,12 +441,15 @@ private struct AgentRow: View {
     }
 }
 
-/// Where the user types an answer, under the row it belongs to and in line with its text.
+/// Where the user writes an answer: straight onto the page, under the row's own text. It grows with
+/// what is written, up to three lines.
 private struct ReplyField: View {
+    private static let line: CGFloat = 15
     let session: AgentSession
     let prompt: AgentPrompt
     let composer: AgentReplyComposer
     let send: (NotchEvent) -> Void
+    @State private var height = Self.line
 
     private var placeholder: String {
         switch prompt {
@@ -380,35 +465,25 @@ private struct ReplyField: View {
     }
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            ComposerTextView(
-                text: Binding(get: { composer.text }, set: { send(.agentReplyTextChanged($0)) }),
-                isEditable: !composer.isSending,
-                onSubmit: submit,
-                onCancel: { send(.agentReplyCancel) }
-            )
-            .overlay(alignment: .topLeading) {
-                if composer.text.isEmpty {
-                    Text(placeholder)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.tertiary)
-                        .allowsHitTesting(false)
-                }
+        ComposerTextView(
+            text: Binding(get: { composer.text }, set: { send(.agentReplyTextChanged($0)) }),
+            isEditable: !composer.isSending,
+            onSubmit: submit,
+            onCancel: { send(.agentReplyCancel) },
+            onResize: { height = min(max($0, Self.line), 3 * Self.line) }
+        )
+        .overlay(alignment: .topLeading) {
+            if composer.text.isEmpty {
+                Text(placeholder)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.tertiary)
+                    .allowsHitTesting(false)
+                    .transition(.blurReplace)
             }
-            .frame(height: 30)
-            .frame(maxHeight: .infinity)
-            PillButton(title: prompt == .permission ? "Deny" : "Send", action: submit)
-                .disabled(composer.isSending || prompt.decision(typed: composer.text) == nil)
-                .padding(.bottom, 6)
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .background(Palette.fill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .opacity(composer.isSending ? 0.5 : 1)
-        .padding(.leading, 8 + AgentTile.side + AgentTile.gap)
-        .padding(.trailing, 8)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        .frame(height: height)
+        .animation(Motion.swap, value: height)
+        .animation(.easeOut(duration: 0.15), value: composer.text.isEmpty)
     }
 }
 
@@ -417,6 +492,8 @@ private struct ComposerTextView: NSViewRepresentable {
     let isEditable: Bool
     let onSubmit: () -> Void
     let onCancel: () -> Void
+    /// The height of the laid-out text.
+    let onResize: (CGFloat) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -431,6 +508,7 @@ private struct ComposerTextView: NSViewRepresentable {
         textView.delegate = context.coordinator
         textView.onSubmit = { context.coordinator.parent.onSubmit() }
         textView.onCancel = { context.coordinator.parent.onCancel() }
+        textView.onResize = { context.coordinator.parent.onResize($0) }
         textView.drawsBackground = false
         textView.isRichText = false
         textView.importsGraphics = false
@@ -483,7 +561,20 @@ private struct ComposerTextView: NSViewRepresentable {
 private final class ReplyNSTextView: NSTextView {
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
+    var onResize: (CGFloat) -> Void = { _ in }
+    private var reported: CGFloat = 0
     private var focusedOnce = false
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        guard let container = textContainer, let manager = layoutManager else { return }
+        manager.ensureLayout(for: container)
+        let height = manager.usedRect(for: container).height.rounded(.up)
+        guard height != reported else { return }
+        reported = height
+        // not during the layout pass that found it
+        DispatchQueue.main.async { [weak self] in self?.onResize(height) }
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -514,18 +605,38 @@ private final class ReplyNSTextView: NSTextView {
 private struct AgentTile: View {
     static let side: CGFloat = 28
     static let gap: CGFloat = 11
+    /// Where a row's text starts.
+    static let textInset = 8 + side + gap
     let session: AgentSession
+    let stage: AgentRow.Stage
 
     var body: some View {
         AgentMark(tool: session.id.tool, size: 15)
             .frame(width: Self.side, height: Self.side)
             .background(Palette.fillHover, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .overlay(alignment: .bottomTrailing) {
-                StatusBadge(status: session.status)
+                badge
                     .frame(width: 13, height: 13)
                     .background(Circle().fill(.black).padding(-2))
                     .offset(x: 5, y: 5)
             }
+    }
+
+    /// The orange mark turns into the dial while the answer travels, then a white one is drawn.
+    private var badge: some View {
+        ZStack {
+            switch stage {
+            case .sending:
+                WorkingDial(size: 12).transition(.blurReplace)
+            case .answered(let answer):
+                Circle()
+                    .fill(Palette.ink)
+                    .overlay(DrawnGlyph(glyph: answer.glyph, size: 8.5, pen: 2.4).foregroundStyle(.black))
+                    .transition(.scale(0.4).combined(with: .opacity))
+            default:
+                StatusBadge(status: session.status).transition(.scale(0.4).combined(with: .opacity))
+            }
+        }
     }
 }
 
