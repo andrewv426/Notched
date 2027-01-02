@@ -84,24 +84,26 @@ struct AgentPage: View {
                                             .transition(.blurReplace)
                                         if let composer, let question = session.question(at: composer) {
                                             ForEach(Array(question.choices.enumerated()), id: \.element.label) { place, choice in
-                                                ChoiceRow(choice: choice, place: place) { pick(choice, of: question, in: composer) }
+                                                ChoiceRow(choice: choice) { pick(choice, of: question, in: composer) }
                                                     .frame(height: AgentListMetrics.choice)
                                                     .padding(.leading, AgentTile.textInset - 8)
                                                     .disabled(composer.isSending)
-                                                    .transition(HandOver())
+                                                    .transition(HandOver(delay: 0.1 + 0.04 * Double(place)))
                                             }
                                         }
                                         if let composer, let prompt = agents.prompt(of: session) {
+                                            // choices above the field push the next row further
+                                            let clearing = session.question(at: composer)?.choices.isEmpty == false ? 0.22 : 0.07
                                             ReplyField(session: session, prompt: prompt, composer: composer, send: send)
                                                 .padding(.top, 6)
                                                 .padding(.bottom, 4)
                                                 .padding(.leading, AgentTile.textInset)
                                                 .padding(.trailing, 8)
-                                                .transition(HandOver())
+                                                .transition(HandOver(delay: clearing))
                                             Rectangle()
                                                 .fill(composer.text.isEmpty ? Palette.unlit : Palette.secondary)
                                                 .frame(height: 1)
-                                                .transition(DrawnLine(margins: EdgeInsets(top: 0, leading: AgentTile.textInset, bottom: 0, trailing: 8)))
+                                                .transition(DrawnLine(margins: EdgeInsets(top: 0, leading: AgentTile.textInset, bottom: 0, trailing: 8), delay: clearing))
                                             Color.clear
                                                 .frame(height: 9)
                                                 .id(Self.replyEnd)
@@ -385,7 +387,7 @@ private struct AgentRow: View {
                             .foregroundStyle(session.status == .failed || composer?.error != nil ? Palette.accent
                                 : composer != nil && command == nil ? Palette.ink : Palette.secondary)
                             .lineLimit(command == nil ? (composer == nil ? 2 : 10) : 1)
-                            .id(text)
+                            .id("\(composer != nil) \(text)")
                             .transition(HandOver())
                     }
                     if let command, composer?.error == nil || about.isEmpty == false {
@@ -466,7 +468,6 @@ private struct AgentRow: View {
 /// An answer the agent suggests, and what it would mean.
 private struct ChoiceRow: View {
     let choice: AgentQuestion.Choice
-    let place: Int
     let action: () -> Void
     @State private var hovering = false
 
@@ -491,7 +492,6 @@ private struct ChoiceRow: View {
         .buttonStyle(Touch(hoverScale: 1))
         .onHover { hovering = $0 }
         .animation(.easeOut(duration: 0.12), value: hovering)
-        .modifier(Arrive(order: place))
     }
 }
 

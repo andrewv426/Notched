@@ -23,7 +23,7 @@ enum Motion {
     static let swap = Animation.spring(response: 0.36, dampingFraction: 0.84)
     /// What gives way is gone before what replaces it, or a row sliding into its place, gets there.
     static let leave = Animation.easeOut(duration: 0.09)
-    static let arrive = swap.delay(0.07)
+    static func arrive(after delay: Double) -> Animation { swap.delay(delay) }
     /// A line or a glyph that is drawn rather than shown.
     static let draw = Animation.spring(response: 0.55, dampingFraction: 0.92)
     static let touch = Animation.spring(response: 0.22, dampingFraction: 0.7)
@@ -108,17 +108,21 @@ struct DrawnLine: Transition {
     static let properties = TransitionProperties(hasMotion: false)
     /// Outside the line, so that it starts where the text does.
     let margins: EdgeInsets
+    var delay = 0.0
 
     func body(content: Content, phase: TransitionPhase) -> some View {
         content
             .scaleEffect(x: phase.isIdentity ? 1 : 0, anchor: phase == .didDisappear ? .trailing : .leading)
-            .animation(phase == .didDisappear ? .easeIn(duration: 0.14) : Motion.draw, value: phase)
+            .animation(phase == .didDisappear ? .easeIn(duration: 0.14) : Motion.draw.delay(delay), value: phase)
             .padding(margins)
     }
 }
 
 /// Words that take the place of others: the old ones go first, and the new ones come into focus.
 struct HandOver: Transition {
+    /// Long enough for what was there to be out of the way.
+    var delay = 0.07
+
     // it fades in place, as Reduce Motion would have it
     static let properties = TransitionProperties(hasMotion: false)
 
@@ -126,7 +130,7 @@ struct HandOver: Transition {
         content
             .opacity(phase.isIdentity ? 1 : 0)
             .blur(radius: phase == .willAppear ? 4 : 0)
-            .animation(phase == .didDisappear ? Motion.leave : Motion.arrive, value: phase)
+            .animation(phase == .didDisappear ? Motion.leave : Motion.arrive(after: delay), value: phase)
     }
 }
 
